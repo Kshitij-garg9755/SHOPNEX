@@ -80,18 +80,20 @@ a { color: inherit; text-decoration: none; }
   align-items: center;
   gap: 18px;
 }
-.brand { display: inline-flex; align-items: center; gap: 9px; flex: none; }
+.brand { display: inline-flex; align-items: center; gap: 10px; flex: none; }
 .brand-mark {
-  height: 36px; width: 36px; border-radius: 10px;
-  background: linear-gradient(135deg, var(--blue), #4c6ef5);
-  color: white; display: grid; place-items: center;
-  font: 800 19px var(--display); position: relative;
-  box-shadow: 0 6px 14px rgba(40, 116, 240, 0.25);
+  height: 38px; width: 38px; border-radius: 11px;
+  overflow: hidden; background: transparent;
+  display: grid; place-items: center; position: relative;
+  box-shadow: 0 8px 18px rgba(40, 116, 240, 0.28);
+  transition: transform 0.18s ease;
 }
-.brand-mark span { font-size: 9px; color: var(--lime); position: absolute; top: 4px; right: 5px; }
+.brand-mark img { width: 100%; height: 100%; display: block; }
+.brand:hover .brand-mark { transform: translateY(-1px) scale(1.04); }
 .brand-copy { display: grid; line-height: 1; }
-.brand-word { font: 800 21px var(--display); letter-spacing: -1px; }
-.brand-period { color: var(--blue); }
+.brand-word { font: 800 22px var(--display); letter-spacing: -1px; }
+.brand-nex { background: linear-gradient(135deg, #2874f0, #4f46e5); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.brand-period { color: #84cc16; }
 .brand-sub { font-size: 9px; color: var(--muted); font-style: italic; margin-top: 2px; }
 .brand-sub em { color: #f59f00; font-weight: 800; font-style: normal; }
 
@@ -462,7 +464,8 @@ a { color: inherit; text-decoration: none; }
 
 .site-footer { background: #13203d; color: #fff; }
 .footer-main { padding-top: 44px; padding-bottom: 36px; display: grid; grid-template-columns: 1.2fr 0.8fr 0.9fr 1.25fr; gap: 36px; }
-.brand-light .brand-mark { background: #fff; color: var(--blue); }
+.brand-light .brand-mark { background: transparent; box-shadow: 0 8px 18px rgba(0, 0, 0, 0.35); }
+.brand-light .brand-nex { background: none; -webkit-background-clip: border-box; color: #93c5fd; }
 .brand-light .brand-period { color: var(--lime); }
 .footer-brand p { font-size: 11px; line-height: 1.7; color: #aeb9d4; margin: 12px 0; }
 .social-dots { display: flex; gap: 7px; }

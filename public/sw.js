@@ -1,5 +1,5 @@
-const CACHE_NAME = 'shopnex-shell-v11';
-const SHELL_ASSETS = ['/', '/index.html', '/styles.css?v=20261219-live', '/app.js?v=20261219-live', '/qr.js', '/engine3d.js', '/favicon.svg', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'];
+const CACHE_NAME = 'shopnex-shell-v12';
+const SHELL_ASSETS = ['/', '/index.html', '/styles.css?v=20261219-logo', '/app.js?v=20261219-logo', '/qr.js', '/engine3d.js', '/favicon.svg?v=20261219-logo', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS)).then(() => self.skipWaiting()));
