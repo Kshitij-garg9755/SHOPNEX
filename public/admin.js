@@ -1062,7 +1062,8 @@ async function renderEmailSettingsTab(content) {
             <div class="field">
               <label for="email-provider">Email Delivery Provider</label>
               <select id="email-provider" name="provider">
-                <option value="gmail" ${prov === 'gmail' ? 'selected' : ''}>Gmail App Password (SMTP)</option>
+                <option value="apps_script" ${prov === 'apps_script' ? 'selected' : ''}>Gmail via Apps Script (HTTPS — Best for Render Free!)</option>
+                <option value="gmail" ${prov === 'gmail' ? 'selected' : ''}>Gmail App Password (SMTP — Local / Paid Server)</option>
                 <option value="brevo" ${prov === 'brevo' ? 'selected' : ''}>Brevo API (Free 300/day — Best Primary Inbox)</option>
                 <option value="resend" ${prov === 'resend' ? 'selected' : ''}>Resend API (Custom Domain Primary Inbox)</option>
               </select>
@@ -1076,8 +1077,8 @@ async function renderEmailSettingsTab(content) {
               <input id="smtp-pass" name="smtpPass" type="password" placeholder="xxxx xxxx xxxx xxxx" />
             </div>
             <div class="field" id="api-key-wrap" ${prov === 'gmail' ? 'hidden' : ''}>
-              <label for="email-api-key">Provider API Key ${cfg.hasApiKey ? '(Saved — leave blank to keep existing)' : ''}</label>
-              <input id="email-api-key" name="apiKey" type="password" placeholder="xkeysib-... or re_..." />
+              <label for="email-api-key" id="api-key-label">${prov === 'apps_script' ? 'Google Apps Script Web App URL' : 'Provider API Key'} ${cfg.hasApiKey ? '(Saved — leave blank to keep existing)' : ''}</label>
+              <input id="email-api-key" name="apiKey" type="${prov === 'apps_script' ? 'url' : 'password'}" placeholder="${prov === 'apps_script' ? 'https://script.google.com/macros/s/.../exec' : 'xkeysib-... or re_...'}" />
             </div>
             <div class="field">
               <label for="smtp-name">Display Sender Name</label>
@@ -1099,10 +1100,15 @@ async function renderEmailSettingsTab(content) {
           <p style="margin:0 0 10px;font-size:12px;color:#475569;line-height:1.55">
             <strong>Tip for Primary Inbox:</strong> Sending automated OTPs from a personal <code>@gmail.com</code> via home PC IP often triggers Gmail's Spam filter (especially when sending to yourself).
           </p>
-          <ol style="margin:0 0 16px;padding-left:18px;display:grid;gap:7px;font-size:12px;color:#475569;line-height:1.5">
-            <li><strong>Quick fix on Gmail:</strong> Open the email in Spam once and click <strong>"Report not spam"</strong> — future OTPs from this sender land in Inbox.</li>
-            <li><strong>Best production fix:</strong> Switch provider to <strong>Brevo API</strong> (free 300 emails/day at <code>brevo.com</code>) so DKIM-signed cloud servers deliver OTPs straight to Primary Inbox.</li>
+          <ol style="margin:0 0 12px;padding-left:18px;display:grid;gap:7px;font-size:12px;color:#475569;line-height:1.5">
+            <li><strong>Live on Render Free?</strong> Render Free blocks SMTP ports (465/587), so Gmail App Password times out! Use <strong>Gmail via Apps Script (HTTPS)</strong> or <strong>Brevo API</strong>.</li>
+            <li><strong>2-Min Gmail Apps Script Setup:</strong> Open <code>script.google.com</code> → New Project → paste this code → <strong>Deploy → New deployment → Web app (Who has access: Anyone)</strong> → paste URL on left:</li>
           </ol>
+          <pre style="margin:0 0 14px;padding:10px;border-radius:8px;background:#0f172a;color:#e2e8f0;font-size:10.5px;overflow:auto;line-height:1.45">function doPost(e) {
+  var d = JSON.parse(e.postData.contents);
+  MailApp.sendEmail({ to: d.to, subject: d.subject, body: d.text, htmlBody: d.html, name: d.fromName || 'SHOPNEX' });
+  return ContentService.createTextOutput(JSON.stringify({ ok: true })).setMimeType(ContentService.MimeType.JSON);
+}</pre>
           <form class="form-stack" id="gmail-test-form" style="padding-top:12px;border-top:1px solid var(--line)">
             <div class="field">
               <label for="test-email-to">Send Test OTP Email To</label>
@@ -1175,9 +1181,18 @@ async function renderEmailSettingsTab(content) {
   });
 
   $('#email-provider').addEventListener('change', (e) => {
-    const isGmail = e.target.value === 'gmail';
+    const val = e.target.value;
+    const isGmail = val === 'gmail';
+    const isScript = val === 'apps_script';
     $('#smtp-pass-wrap').hidden = !isGmail;
     $('#api-key-wrap').hidden = isGmail;
+    const keyInp = $('#email-api-key');
+    const keyLbl = $('#api-key-label');
+    if (keyInp) {
+      keyInp.type = isScript ? 'url' : 'password';
+      keyInp.placeholder = isScript ? 'https://script.google.com/macros/s/.../exec' : 'xkeysib-... or re_...';
+    }
+    if (keyLbl) keyLbl.textContent = `${isScript ? 'Google Apps Script Web App URL' : 'Provider API Key'}${cfg.hasApiKey ? ' (Saved — leave blank to keep existing)' : ''}`;
   });
 
   $('#gmail-cfg-form').addEventListener('submit', async (e) => {

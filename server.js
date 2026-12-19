@@ -574,7 +574,9 @@ function getSmtpConfig() {
   const fromName = (getSetting('smtp_from_name') || process.env.SMTP_FROM_NAME || 'SHOPNEX').trim();
   const previewRaw = getSetting('allow_otp_preview', process.env.ALLOW_OTP_PREVIEW ?? '1');
   const allowPreview = String(previewRaw) !== '0';
-  const configured = provider === 'gmail' ? Boolean(user && pass) : Boolean(user && apiKey);
+  const configured = provider === 'gmail'
+    ? Boolean(user && pass)
+    : (provider === 'apps_script' ? /^https?:\/\//i.test(apiKey) : Boolean(user && apiKey));
   return { provider, user, pass, apiKey, fromName, allowPreview, configured };
 }
 
@@ -700,6 +702,23 @@ async function sendOtpEmail({ to, code = '', recipientName = 'Customer', purpose
   const cleanName = recipientName.replace(/[<>&\r\n]/g, '');
   const { subject, textPart, htmlPart } = buildOtpMailContent(cleanFrom, cleanName, code, { purpose, orderId, itemSummary, deliveredBy, orderTotal, returnType, returnReason, statusNote });
 
+  if (cfg.provider === 'apps_script') {
+    const res = await fetch(cfg.apiKey, {
+      method: 'POST',
+      redirect: 'follow',
+      signal: AbortSignal.timeout(15000),
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ to, subject, text: textPart, html: htmlPart, fromName: cleanFrom }),
+    });
+    const raw = await res.text().catch(() => '');
+    let data = null;
+    try { data = JSON.parse(raw); } catch {}
+    if (!res.ok || (data && data.ok === false)) {
+      throw new Error(`Gmail Apps Script error (${res.status}): ${data?.error || 'Check Web App deployment ("Who has access: Anyone").'}`);
+    }
+    return;
+  }
+
   if (cfg.provider === 'brevo') {
     const res = await fetch('https://api.brevo.com/v3/smtp/email', {
       method: 'POST',
@@ -784,7 +803,7 @@ async function sendOtpEmail({ to, code = '', recipientName = 'Customer', purpose
       '.',
     ].join('\r\n');
 
-    socket.on('timeout', () => finish(new Error('Connection to Gmail SMTP timed out.')));
+    socket.on('timeout', () => finish(new Error('Connection to Gmail SMTP timed out. (Render Free blocks SMTP port 465 — switch provider to Gmail Apps Script HTTPS or Brevo API in /admin)')));
     socket.on('error', (err) => finish(new Error(`Gmail SMTP error: ${err.message}`)));
     socket.on('data', (chunk) => {
       buffer += chunk.toString('utf8');
@@ -1479,11 +1498,11 @@ async function api(req, res, url) {
     }
     if (path === '/api/admin/email-settings' && method === 'PUT') {
       const body = await readBody(req);
-      const provider = ['gmail', 'brevo', 'resend'].includes(String(body.provider || 'gmail').toLowerCase())
+      const provider = ['gmail', 'apps_script', 'brevo', 'resend'].includes(String(body.provider || 'gmail').toLowerCase())
         ? String(body.provider).toLowerCase() : 'gmail';
       const smtpUser = text(body.smtpUser, 180).toLowerCase();
       const smtpPass = typeof body.smtpPass === 'string' ? body.smtpPass.replace(/\s+/g, '').slice(0, 120) : '';
-      const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim().slice(0, 220) : '';
+      const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim().slice(0, 400) : '';
       const fromName = text(body.fromName, 80) || 'SHOPNEX';
       const allowPreview = body.allowPreview === false ? '0' : '1';
       setSetting('email_provider', provider);
