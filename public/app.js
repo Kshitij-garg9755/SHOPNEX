@@ -2853,7 +2853,10 @@ function bindStaticEvents() {
     showOverlay(`
       <section class="modal" role="dialog" aria-modal="true" aria-label="Install SHOPNEX on phone">
         <div class="modal-head">
-          <div><div class="modal-kicker">INSTALL AS PHONE APP (PWA)</div><h2>Install SHOPNEX on Phone</h2></div>
+          <div style="display:flex;align-items:center;gap:12px">
+            <img src="/icon-192.png?v=20261219-logo3" alt="SHOPNEX App" style="width:46px;height:46px;border-radius:12px;box-shadow:0 6px 16px rgba(40,116,240,0.28)" />
+            <div><div class="modal-kicker">INSTALL AS PHONE APP (PWA)</div><h2>Install SHOPNEX on Phone</h2></div>
+          </div>
           <button class="close-button" aria-label="Close">×</button>
         </div>
         <div class="modal-body">
