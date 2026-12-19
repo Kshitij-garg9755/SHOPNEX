@@ -268,6 +268,9 @@ function initHero3D() {
 }
 
 async function init() {
+  const splash = $('#app-opening-splash');
+  const hideSplash = () => splash?.classList.add('hide');
+  setTimeout(hideSplash, 900);
   persistCart();
   persistWishlist();
   renderPincodeHeader();
@@ -283,6 +286,7 @@ async function init() {
   }
 
   await loadProducts();
+  setTimeout(hideSplash, 380);
   renderCompareBar();
   renderRecentStrip();
   bindStaticEvents();
@@ -1460,7 +1464,7 @@ function openAuth(initialTab = 'otp') {
     <section class="modal auth-wide" role="dialog" aria-modal="true" aria-label="SHOPNEX Account Login">
       <div class="auth-brand-pane">
         <div>
-          <span class="auth-brand-badge">✦ SHOPNEX PLUS</span>
+          <span class="auth-brand-badge"><img src="/favicon.svg?v=20261219-logo2" alt="" style="width:15px;height:15px;border-radius:4px;vertical-align:middle;margin-right:4px" /> SHOPNEX PLUS</span>
           <h2>${titles[tab][0]}</h2>
           <p>${titles[tab][1]}</p>
           <div class="auth-3d-orb-card">
@@ -1478,7 +1482,7 @@ function openAuth(initialTab = 'otp') {
       <div class="auth-form-pane">
         <div class="auth-form-top">
           <div class="auth-head-brand">
-            <div class="auth-head-logo">S<span>✳</span></div>
+            <div class="auth-head-logo"><img src="/favicon.svg?v=20261219-logo2" alt="SHOPNEX" /></div>
             <div>
               <span class="auth-head-kicker">WELCOME TO SHOPNEX</span>
               <h2 class="auth-head-title">${tab === 'register' ? 'Create Account' : tab === 'otp' ? 'Login with Gmail OTP' : 'Sign In'}</h2>

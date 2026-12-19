@@ -562,14 +562,35 @@ a { color: inherit; text-decoration: none; }
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid #eef1f7;
 }
+.opening-splash {
+  position: fixed; inset: 0; z-index: 9999;
+  display: grid; place-items: center;
+  background: radial-gradient(circle at 30% 25%, #1d4ed8 0%, #13203d 58%, #091224 100%);
+  transition: opacity 0.35s ease, visibility 0.35s ease;
+}
+.opening-splash.hide { opacity: 0; visibility: hidden; pointer-events: none; }
+.opening-splash-inner { display: grid; justify-items: center; gap: 10px; text-align: center; }
+.opening-splash-logo {
+  width: 78px; height: 78px; border-radius: 21px;
+  box-shadow: 0 20px 44px rgba(40, 116, 240, 0.52);
+  animation: splashPop 0.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.opening-splash-word { font: 800 30px/1 var(--display); letter-spacing: -1px; color: #fff; }
+.opening-splash-word span { color: #93c5fd; }
+.opening-splash-word b { color: var(--lime); }
+.opening-splash-tag { font-size: 10px; font-weight: 800; letter-spacing: 0.2em; color: #b7c9ef; }
+.opening-splash-bar { width: 132px; height: 4px; border-radius: 999px; background: rgba(255,255,255,0.16); overflow: hidden; margin-top: 4px; }
+.opening-splash-bar span { display: block; width: 45%; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #93c5fd, var(--lime)); animation: splashSlide 0.8s ease-in-out infinite; }
+@keyframes splashPop { from { opacity: 0; transform: scale(0.75) translateY(8px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+@keyframes splashSlide { 0% { transform: translateX(-100%); } 100% { transform: translateX(240%); } }
+
 .auth-head-brand { display: flex; align-items: center; gap: 10px; }
 .auth-head-logo {
-  width: 36px; height: 36px; border-radius: 10px; flex: none;
-  background: linear-gradient(135deg, #2874f0 0%, #1540a8 100%);
-  color: #fff; display: grid; place-items: center; font: 800 17px var(--display);
-  box-shadow: 0 8px 18px rgba(40, 116, 240, 0.28); position: relative;
+  width: 38px; height: 38px; border-radius: 10px; flex: none;
+  overflow: hidden; background: transparent;
+  box-shadow: 0 8px 18px rgba(40, 116, 240, 0.28);
 }
-.auth-head-logo span { position: absolute; top: 3px; right: 4px; font-size: 8px; color: var(--lime); }
+.auth-head-logo img { width: 100%; height: 100%; display: block; }
 .auth-head-kicker {
   display: inline-block; font-size: 9px; font-weight: 800; letter-spacing: 0.11em;
   color: var(--blue); background: #eef4ff; padding: 2px 7px; border-radius: 999px; margin-bottom: 3px;

@@ -2496,6 +2496,7 @@ const server = http.createServer(async (req, res) => {
       return fail(res, 400, 'Malformed URL path.');
     }
     if (url.pathname === '/admin' || url.pathname === '/admin/') requested = 'admin.html';
+    if (url.pathname === '/favicon.ico') requested = 'icon-192.png';
     const file = normalize(join(PUBLIC, requested));
     if (!file.startsWith(PUBLIC) || !existsSync(file) || !statSync(file).isFile()) return fail(res, 404, 'Page not found.');
     res.writeHead(200, {

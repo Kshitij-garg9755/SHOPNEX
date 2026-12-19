@@ -114,7 +114,7 @@ function renderAuthScreen(needsBootstrap) {
       <div class="admin-auth-card">
         <div class="admin-auth-left">
           <div>
-            <span class="admin-badge"><img src="/favicon.svg?v=20261219-logo" alt="" style="width:16px;height:16px;border-radius:4px" /> SHOPNEX ADMIN COMMAND CENTER</span>
+            <span class="admin-badge"><img src="/favicon.svg?v=20261219-logo2" alt="" style="width:16px;height:16px;border-radius:4px" /> SHOPNEX ADMIN COMMAND CENTER</span>
             <h1>${needsBootstrap ? 'Initialize Super Admin' : 'Store Operations & Staff Control'}</h1>
             <p>${needsBootstrap
               ? 'No demo accounts exist. Create your private Super Admin credentials to unlock full product, order, and staff management.'
@@ -182,7 +182,7 @@ function renderShell() {
     <div class="admin-layout">
       <aside class="admin-sidebar">
         <div class="sidebar-brand">
-          <div class="sidebar-logo"><img src="/favicon.svg?v=20261219-logo" alt="SHOPNEX" /></div>
+          <div class="sidebar-logo"><img src="/favicon.svg?v=20261219-logo2" alt="SHOPNEX" /></div>
           <div>
             <strong>SHOPNEX</strong>
             <small>ADMIN PANEL</small>
