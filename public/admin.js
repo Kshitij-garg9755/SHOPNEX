@@ -1115,6 +1115,7 @@ async function renderEmailSettingsTab(content) {
               <input id="test-email-to" name="to" type="email" required value="${esc(state.user.email)}" placeholder="customer@gmail.com" />
             </div>
             <button class="btn btn-lime" type="submit" style="height:39px">✉️ Send Test OTP Email</button>
+            <div id="test-email-status" style="font-size:12px;font-weight:700;min-height:16px"></div>
           </form>
         </div>
       </div>
@@ -1197,6 +1198,7 @@ async function renderEmailSettingsTab(content) {
 
   $('#gmail-cfg-form').addEventListener('submit', async (e) => {
     e.preventDefault();
+    $('#gmail-cfg-err').textContent = '';
     const fd = new FormData(e.currentTarget);
     try {
       await api('/api/admin/email-settings', {
@@ -1218,12 +1220,16 @@ async function renderEmailSettingsTab(content) {
   $('#gmail-test-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const btn = $('button[type="submit"]', e.currentTarget);
+    const statusEl = $('#test-email-status');
     btn.disabled = true;
     btn.textContent = 'Sending test email...';
+    if (statusEl) { statusEl.textContent = ''; statusEl.style.color = '#475569'; }
     try {
       const res = await api('/api/admin/email-test', { method: 'POST', body: JSON.stringify({ to: $('#test-email-to').value.trim() }) });
+      if (statusEl) { statusEl.textContent = `✓ ${res.message}`; statusEl.style.color = '#15803d'; }
       showToast(res.message);
     } catch (err) {
+      if (statusEl) { statusEl.textContent = `✕ ${err.message}`; statusEl.style.color = '#dc2626'; }
       showToast(err.message);
     } finally {
       btn.disabled = false;

@@ -1505,6 +1505,17 @@ async function api(req, res, url) {
       const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim().slice(0, 400) : '';
       const fromName = text(body.fromName, 80) || 'SHOPNEX';
       const allowPreview = body.allowPreview === false ? '0' : '1';
+      const effectiveApiKey = apiKey || getSetting('email_api_key', '');
+      if (provider === 'brevo') {
+        if (!smtpUser || !smtpUser.includes('@')) return fail(res, 400, 'Enter your verified Brevo Sender Email Address.');
+        if (effectiveApiKey.startsWith('xsmtpsib-')) return fail(res, 400, 'Wrong key type: you pasted a Brevo SMTP key (xsmtpsib-...). Open Brevo -> API Keys tab and copy an API key starting with xkeysib-...');
+        if (!effectiveApiKey.startsWith('xkeysib-')) return fail(res, 400, 'Enter a valid Brevo API key starting with xkeysib-... (from Brevo -> SMTP & API -> API Keys tab).');
+      } else if (provider === 'resend') {
+        if (!smtpUser || !smtpUser.includes('@')) return fail(res, 400, 'Enter your Resend Sender Email Address.');
+        if (!effectiveApiKey.startsWith('re_')) return fail(res, 400, 'Enter a valid Resend API key starting with re_...');
+      } else if (provider === 'apps_script') {
+        if (!/^https?:\/\//i.test(effectiveApiKey)) return fail(res, 400, 'Paste your Google Apps Script Web App URL starting with https://script.google.com/...');
+      }
       setSetting('email_provider', provider);
       setSetting('smtp_user', smtpUser);
       if (smtpPass) setSetting('smtp_pass', smtpPass);
