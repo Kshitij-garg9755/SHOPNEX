@@ -1,0 +1,54 @@
+{
+  "id": "/",
+  "name": "SHOPNEX — 3D Marketplace",
+  "short_name": "SHOPNEX",
+  "description": "Interactive 3D Shopping App with Flipkart-style deals, live rider GPS tracking, and smart filters.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#13203d",
+  "theme_color": "#2874f0",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Deals of the Day",
+      "url": "/#flash-deals"
+    },
+    {
+      "name": "Admin Command Center",
+      "url": "/admin"
+    }
+  ]
+}

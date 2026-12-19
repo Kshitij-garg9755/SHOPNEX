@@ -1,0 +1,1337 @@
+import { mount3DViewer } from '/engine3d.js';
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const root = $('#admin-root');
+const modalRoot = $('#admin-modal-root');
+
+const state = {
+  token: localStorage.getItem('shopnex-admin-token') || '',
+  user: null,
+  tab: 'overview',
+  lastIssuedCreds: null,
+  productSearch: '',
+  productCategory: '',
+  userRoleFilter: 'all',
+  userSearch: '',
+  orderStatusFilter: 'ALL',
+  orderSearch: '',
+};
+
+let toastTimer;
+let active3D = null;
+
+const money = (v) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(Number(v) || 0);
+const esc = (v = '') => String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const formatDate = (v) => {
+  const s = String(v || '');
+  return new Date(s.includes('T') ? s : `${s.replace(' ', 'T')}Z`).toLocaleDateString('en-IN');
+};
+
+function showToast(msg) {
+  const el = $('#admin-toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2800);
+}
+
+async function api(path, options = {}) {
+  const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+  if (state.token) headers.Authorization = `Bearer ${state.token}`;
+  const res = await fetch(path, { ...options, headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 401 && !path.startsWith('/api/admin/login') && !path.startsWith('/api/admin/bootstrap')) {
+      logout(false);
+    }
+    const fallbackMsg = res.status >= 502 ? 'Server is waking up or temporarily busy. Please retry in a few seconds.' : 'Request failed.';
+    throw new Error(data.error || fallbackMsg);
+  }
+  return data;
+}
+
+function setAdminSession(token, user) {
+  state.token = token;
+  state.user = user;
+  localStorage.setItem('shopnex-admin-token', token);
+}
+
+function logout(callApi = true) {
+  if (callApi && state.token) {
+    fetch('/api/auth/logout', { method: 'POST', headers: { Authorization: `Bearer ${state.token}` } }).catch(() => {});
+  }
+  state.token = '';
+  state.user = null;
+  localStorage.removeItem('shopnex-admin-token');
+  closeModal();
+  init();
+}
+
+function openModal(html, wide = false) {
+  closeModal(false);
+  modalRoot.innerHTML = `<div class="overlay" id="admin-overlay"><div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true">${html}</div></div>`;
+  $('#admin-overlay').addEventListener('click', (e) => { if (e.target.id === 'admin-overlay') closeModal(); });
+  $('.close-btn', modalRoot)?.addEventListener('click', () => closeModal());
+}
+
+function closeModal(clear = true) {
+  if (active3D) { active3D.destroy(); active3D = null; }
+  if (clear) modalRoot.innerHTML = '';
+}
+
+function generatePassword(len = 12) {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789@#';
+  const arr = new Uint32Array(len);
+  crypto.getRandomValues(arr);
+  return Array.from(arr, n => chars[n % chars.length]).join('');
+}
+
+async function init() {
+  if (state.token) {
+    try {
+      const me = await api('/api/auth/me');
+      if (me.user.role === 'admin') {
+        state.user = me.user;
+        renderShell();
+        return;
+      }
+      logout(false);
+      return;
+    } catch {
+      state.token = '';
+      localStorage.removeItem('shopnex-admin-token');
+    }
+  }
+
+  const status = await api('/api/admin/status');
+  renderAuthScreen(status.needsBootstrap);
+}
+
+function renderAuthScreen(needsBootstrap) {
+  root.innerHTML = `
+    <div class="admin-auth-shell">
+      <div class="admin-auth-card">
+        <div class="admin-auth-left">
+          <div>
+            <span class="admin-badge">🛡️ SHOPNEX ADMIN COMMAND CENTER</span>
+            <h1>${needsBootstrap ? 'Initialize Super Admin' : 'Store Operations & Staff Control'}</h1>
+            <p>${needsBootstrap
+              ? 'No demo accounts exist. Create your private Super Admin credentials to unlock full product, order, and staff management.'
+              : 'Dedicated control center separated from the storefront. Sign in with your Administrator account to manage inventory, orders, sellers, and managers.'}</p>
+            <div class="admin-auth-3d" id="admin-auth-3d"></div>
+          </div>
+          <ul class="admin-auth-list">
+            <li>✓ Full catalog &amp; 3D product inventory control</li>
+            <li>✓ Create Seller &amp; Manager IDs + Passwords</li>
+            <li>✓ Live order fulfillment, stock &amp; review moderation</li>
+          </ul>
+        </div>
+        <div class="admin-auth-right">
+          <h2>${needsBootstrap ? 'Create Super Admin' : 'Admin Sign In'}</h2>
+          <p class="sub">${needsBootstrap ? 'This one-time setup locks automatically after creation.' : 'Connected directly to SHOPNEX live database.'}</p>
+          <form class="form-stack" id="admin-auth-form">
+            ${needsBootstrap ? `<div class="field"><label for="adm-name">Admin Full Name</label><input id="adm-name" name="name" required placeholder="e.g. Rahul Sharma" /></div>` : ''}
+            <div class="field"><label for="adm-email">Admin Email ID</label><input id="adm-email" name="email" type="email" required placeholder="admin@yourstore.in" /></div>
+            <div class="field"><label for="adm-pass">Password (min 8 chars)</label><input id="adm-pass" name="password" type="password" minlength="8" required placeholder="Enter strong password" /></div>
+            <div class="form-error" id="adm-auth-err"></div>
+            <button class="btn btn-primary" type="submit" style="height:43px">${needsBootstrap ? 'Create Admin & Enter Dashboard →' : 'Sign In to Admin Panel →'}</button>
+          </form>
+          <div style="margin-top:18px;font-size:11.5px;color:var(--muted)">
+            Looking for the customer storefront? <a href="/" style="color:var(--blue);font-weight:700">Open SHOPNEX Storefront ↗</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const stage = $('#admin-auth-3d');
+  if (stage) active3D = mount3DViewer(stage, { modelType: 'laptop', primaryColor: '#d9fb61', autoRotate: true, initialZoom: 4.1 });
+
+  $('#admin-auth-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('button[type="submit"]', e.currentTarget);
+    btn.disabled = true;
+    const body = Object.fromEntries(new FormData(e.currentTarget).entries());
+    try {
+      const endpoint = needsBootstrap ? '/api/admin/bootstrap' : '/api/admin/login';
+      const res = await api(endpoint, { method: 'POST', body: JSON.stringify(body) });
+      if (active3D) { active3D.destroy(); active3D = null; }
+      setAdminSession(res.token, res.user);
+      showToast(`Welcome, ${res.user.name}!`);
+      renderShell();
+    } catch (err) {
+      $('#adm-auth-err').textContent = err.message;
+      btn.disabled = false;
+    }
+  });
+}
+
+function renderShell() {
+  const navItems = [
+    ['overview', '📊', 'Overview & Analytics'],
+    ['products', '📦', 'All Products & 3D'],
+    ['users', '👥', 'Staff & User Accounts'],
+    ['orders', '🚚', 'Orders & Fulfillment'],
+    ['support', '🎧', 'Customer Support'],
+    ['reviews', '⭐', 'Reviews Moderation'],
+    ['email', '📧', 'Gmail OTP & UPI Setup'],
+  ];
+
+  root.innerHTML = `
+    <div class="admin-layout">
+      <aside class="admin-sidebar">
+        <div class="sidebar-brand">
+          <div class="sidebar-logo">S✳</div>
+          <div>
+            <strong>SHOPNEX</strong>
+            <small>ADMIN PANEL</small>
+          </div>
+        </div>
+        <nav class="sidebar-nav">
+          ${navItems.map(([id, icon, label]) => `
+            <button data-tab="${id}" class="${state.tab === id ? 'active' : ''}">
+              <span>${icon}</span><span>${label}</span>
+            </button>`).join('')}
+        </nav>
+        <div class="sidebar-footer">
+          <div class="admin-user-pill">
+            <div class="admin-avatar">${esc(state.user.name.slice(0, 1).toUpperCase())}</div>
+            <div>
+              <strong>${esc(state.user.name)}</strong>
+              <small>${esc(state.user.email)}</small>
+            </div>
+          </div>
+          <a class="btn btn-lime btn-sm" href="/" target="_blank" rel="noopener">View Live Storefront ↗</a>
+          <button class="btn btn-outline btn-sm" id="admin-logout" style="background:rgba(255,255,255,0.08);color:#fff;border-color:rgba(255,255,255,0.18)">Sign Out</button>
+        </div>
+      </aside>
+
+      <main class="admin-main">
+        <header class="admin-topbar">
+          <div>
+            <h1 id="topbar-title">Overview &amp; Analytics</h1>
+            <p id="topbar-sub">Real-time control over SHOPNEX products, staff accounts, and customer orders.</p>
+          </div>
+          <div class="topbar-actions">
+            <button class="btn btn-primary btn-sm" id="quick-create-staff">＋ Create Seller / Manager</button>
+            <button class="btn btn-lime btn-sm" id="quick-add-product">＋ Add 3D Product</button>
+          </div>
+        </header>
+        <section class="admin-content" id="admin-content"></section>
+      </main>
+    </div>
+  `;
+
+  $$('.sidebar-nav button').forEach(btn => btn.addEventListener('click', () => {
+    state.tab = btn.dataset.tab;
+    $$('.sidebar-nav button').forEach(b => b.classList.toggle('active', b === btn));
+    loadTab();
+  }));
+  $('#admin-logout').addEventListener('click', () => logout(true));
+  $('#quick-create-staff').addEventListener('click', () => openCreateStaffModal());
+  $('#quick-add-product').addEventListener('click', () => openProductModal());
+
+  loadTab();
+}
+
+async function loadTab() {
+  const content = $('#admin-content');
+  const titles = {
+    overview: ['Overview & Analytics', 'Live store revenue, inventory health, and recent order activity.'],
+    products: ['All Products & 3D Studio', 'Full visibility and control across every seller and platform product.'],
+    users: ['Staff & User Accounts', 'Create Seller & Manager IDs/passwords, reset credentials, or manage access.'],
+    orders: ['Orders & Fulfillment', 'Inspect every customer order and advance shipping statuses.'],
+    support: ['Customer Support Desk', 'View all customer messages & complaints and reply directly as Admin (shared with Managers).'],
+    reviews: ['Reviews Moderation', 'Monitor verified buyer reviews across all products.'],
+    email: ['Gmail OTP Setup', 'Connect your Gmail App Password so customers receive real 6-digit OTPs in their Gmail inbox.'],
+  };
+  $('#topbar-title').textContent = titles[state.tab][0];
+  $('#topbar-sub').textContent = titles[state.tab][1];
+  content.innerHTML = '<div class="card"><div class="card-body">Loading live data...</div></div>';
+
+  try {
+    if (state.tab === 'overview') await renderOverview(content);
+    else if (state.tab === 'products') await renderProductsTab(content);
+    else if (state.tab === 'users') await renderUsersTab(content);
+    else if (state.tab === 'orders') await renderOrdersTab(content);
+    else if (state.tab === 'support') await renderSupportTab(content);
+    else if (state.tab === 'reviews') await renderReviewsTab(content);
+    else if (state.tab === 'email') await renderEmailSettingsTab(content);
+  } catch (err) {
+    content.innerHTML = `<div class="card"><div class="card-body" style="color:var(--red)">${esc(err.message)}</div></div>`;
+  }
+}
+
+async function renderOverview(content) {
+  const d = await api('/api/admin/overview');
+  const totalUsers = Object.values(d.usersByRole).reduce((a, b) => a + b, 0);
+  const staffCount = (d.usersByRole.seller || 0) + (d.usersByRole.manager || 0) + (d.usersByRole.delivery || 0) + (d.usersByRole.admin || 0);
+  const maxCatCount = Math.max(1, ...d.categories.map(c => c.products));
+
+  content.innerHTML = `
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <small>TOTAL REVENUE (NON-CANCELLED)</small>
+        <strong>${money(d.revenue)}</strong>
+        <span>Live SQLite Total</span>
+      </div>
+      <div class="kpi-card">
+        <small>TOTAL ORDERS</small>
+        <strong>${d.totalOrders}</strong>
+        <span>${d.ordersByStatus.CONFIRMED || 0} Pending · ${d.ordersByStatus.DELIVERED || 0} Delivered</span>
+      </div>
+      <div class="kpi-card ${d.products.lowStock > 0 ? 'warn' : ''}">
+        <small>CATALOG PRODUCTS</small>
+        <strong>${d.products.active} / ${d.products.total}</strong>
+        <span>${d.products.lowStock} Low Stock (&lt;10 units)</span>
+      </div>
+      <div class="kpi-card">
+        <small>ACCOUNTS &amp; STAFF</small>
+        <strong>${totalUsers}</strong>
+        <span>${staffCount} Staff · <a href="#" id="ov-go-support" style="color:var(--blue);font-weight:700;text-decoration:underline">${d.openTickets || 0} Open Support Tickets</a></span>
+      </div>
+    </div>
+
+    <div class="split-grid">
+      <div class="card">
+        <div class="card-head"><h2>Inventory by Category</h2><button class="btn btn-outline btn-sm" id="ov-go-prod">Manage Products →</button></div>
+        <div class="card-body">
+          ${d.categories.map(c => `
+            <div class="bar-row">
+              <div class="bar-row-head"><span>${esc(c.category)}</span><span>${c.products} products · ${c.stock} units</span></div>
+              <div class="bar-track"><div class="bar-fill" style="width:${Math.round((c.products / maxCatCount) * 100)}%"></div></div>
+            </div>`).join('') || '<p>No categories yet.</p>'}
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Low Stock Alerts</h2><span class="pill pill-amber">${d.lowStockList.length} items</span></div>
+        <div class="card-body">
+          ${d.lowStockList.length ? d.lowStockList.map(p => `
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:7px 0;border-bottom:1px solid #f1f4f9">
+              <div class="prod-cell"><img src="${esc(p.image)}" alt="" /><div><strong style="font-size:12px">${esc(p.title)}</strong><div style="font-size:10.5px;color:var(--muted)">${esc(p.category)}</div></div></div>
+              <span class="pill ${p.stock < 5 ? 'pill-red' : 'pill-amber'}">${p.stock} left</span>
+            </div>`).join('') : '<p style="color:var(--muted)">All active products have healthy stock.</p>'}
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>Recent Orders</h2><button class="btn btn-outline btn-sm" id="ov-go-orders">View All Orders →</button></div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>Order ID</th><th>Customer</th><th>Date</th><th>Payment</th><th>Total</th><th>Status</th></tr></thead>
+          <tbody>
+            ${d.recentOrders.length ? d.recentOrders.map(o => `
+              <tr>
+                <td><strong>#${o.id}</strong></td>
+                <td>${esc(o.customer_name)}</td>
+                <td>${formatDate(o.created_at)}</td>
+                <td><span class="pill pill-dark">${esc(o.payment_method)}</span></td>
+                <td><strong>${money(o.total)}</strong></td>
+                <td><span class="pill pill-blue">${esc(o.status)}</span></td>
+              </tr>`).join('') : '<tr><td colspan="6" style="text-align:center;color:var(--muted)">No orders placed yet.</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  $('#ov-go-prod')?.addEventListener('click', () => { state.tab = 'products'; renderShell(); });
+  $('#ov-go-orders')?.addEventListener('click', () => { state.tab = 'orders'; renderShell(); });
+  $('#ov-go-support')?.addEventListener('click', (e) => { e.preventDefault(); state.tab = 'support'; renderShell(); });
+}
+
+async function renderProductsTab(content) {
+  const data = await api('/api/admin/products');
+  const sellers = data.sellers || [];
+  const categories = [...new Set(data.products.map(p => p.category))];
+
+  content.innerHTML = `
+    <div class="card">
+      <div class="card-body">
+        <div class="toolbar">
+          <div class="toolbar-left">
+            <input class="input-search" id="adm-prod-search" placeholder="Search title, brand, seller..." value="${esc(state.productSearch)}" />
+            <select class="select-input" id="adm-prod-cat">
+              <option value="">All Categories</option>
+              ${categories.map(c => `<option value="${esc(c)}" ${state.productCategory === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+            </select>
+          </div>
+          <button class="btn btn-primary" id="adm-add-prod-btn">＋ Add New 3D Product</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Product</th><th>Owner / Seller</th><th>3D Model</th><th>Price / MRP</th><th>Stock</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody id="adm-prod-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  `;
+
+  function paintRows() {
+    const filtered = data.products.filter(p => {
+      const q = state.productSearch.trim().toLowerCase();
+      if (q && !`${p.title} ${p.brand} ${p.category} ${p.seller_name || ''}`.toLowerCase().includes(q)) return false;
+      if (state.productCategory && p.category !== state.productCategory) return false;
+      return true;
+    });
+    const tbody = $('#adm-prod-tbody', content);
+    tbody.innerHTML = filtered.length ? filtered.map(p => `
+      <tr>
+        <td>
+          <div class="prod-cell">
+            <img src="${esc(p.image)}" alt="" />
+            <div>
+              <strong>${esc(p.title)}</strong>
+              <div style="font-size:10.5px;color:var(--muted)">${esc(p.brand)} · ${esc(p.category)}${p.flipkart_url ? ' · <span style="color:var(--blue)">Flipkart Linked ↗</span>' : ''}</div>
+            </div>
+          </div>
+        </td>
+        <td>${p.seller_name ? `<strong>${esc(p.seller_name)}</strong><div style="font-size:10px;color:var(--muted)">${esc(p.seller_email)}</div>` : '<span class="pill pill-dark">Platform Owned</span>'}</td>
+        <td><span class="pill pill-blue">◈ ${esc(p.model3d)}</span></td>
+        <td><strong>${money(p.price)}</strong> <del style="color:var(--muted);font-size:10.5px">${money(p.mrp)}</del>${p.delivery_charge === null || p.delivery_charge === undefined ? '<div style="font-size:10px;color:var(--muted)">🚚 Store Default</div>' : (Number(p.delivery_charge) === 0 ? '<div style="font-size:10px;color:#15803d;font-weight:700">✓ Free Delivery</div>' : `<div style="font-size:10px;color:var(--blue);font-weight:700">🚚 Delivery: ${money(p.delivery_charge)}</div>`)}</td>
+        <td>
+          <div class="stock-ctrl">
+            <button data-stock-delta="-1" data-pid="${p.id}" data-cur="${p.stock}">−</button>
+            <strong style="min-width:26px;text-align:center">${p.stock}</strong>
+            <button data-stock-delta="5" data-pid="${p.id}" data-cur="${p.stock}">+5</button>
+          </div>
+        </td>
+        <td><span class="pill ${p.is_active ? 'pill-green' : 'pill-red'}">${p.is_active ? 'ACTIVE' : 'HIDDEN'}</span></td>
+        <td>
+          <div style="display:flex;gap:5px;flex-wrap:wrap">
+            <button class="btn btn-outline btn-sm" data-edit-prod="${p.id}">Edit</button>
+            <button class="btn btn-outline btn-sm" data-vis-prod="${p.id}" data-next="${!p.is_active}">${p.is_active ? 'Hide' : 'Publish'}</button>
+            <button class="btn btn-danger btn-sm" data-del-prod="${p.id}">Delete</button>
+          </div>
+        </td>
+      </tr>`).join('') : '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px">No products match your filter.</td></tr>';
+
+    $$('[data-stock-delta]', tbody).forEach(btn => btn.addEventListener('click', async () => {
+      const next = Math.max(0, Number(btn.dataset.cur) + Number(btn.dataset.stockDelta));
+      await api(`/api/admin/products/${btn.dataset.pid}/stock`, { method: 'PATCH', body: JSON.stringify({ stock: next }) });
+      showToast(`Stock updated to ${next}`);
+      renderProductsTab(content);
+    }));
+    $$('[data-edit-prod]', tbody).forEach(btn => btn.addEventListener('click', () => {
+      const prod = data.products.find(x => x.id === Number(btn.dataset.editProd));
+      openProductModal(prod, sellers);
+    }));
+    $$('[data-vis-prod]', tbody).forEach(btn => btn.addEventListener('click', async () => {
+      const active = btn.dataset.next === 'true';
+      await api(`/api/products/${btn.dataset.visProd}/visibility`, { method: 'PATCH', body: JSON.stringify({ active }) });
+      showToast(active ? 'Product published to live store.' : 'Product hidden from store.');
+      renderProductsTab(content);
+    }));
+    $$('[data-del-prod]', tbody).forEach(btn => btn.addEventListener('click', async () => {
+      const res = await api(`/api/admin/products/${btn.dataset.delProd}`, { method: 'DELETE' });
+      showToast(res.archived ? res.message : 'Product deleted.');
+      renderProductsTab(content);
+    }));
+  }
+
+  paintRows();
+  $('#adm-prod-search').addEventListener('input', (e) => { state.productSearch = e.target.value; paintRows(); });
+  $('#adm-prod-cat').addEventListener('change', (e) => { state.productCategory = e.target.value; paintRows(); });
+  $('#adm-add-prod-btn').addEventListener('click', () => openProductModal(null, sellers));
+}
+
+async function openProductModal(product = null, sellersList = null) {
+  let sellers = sellersList;
+  if (!sellers) {
+    try { sellers = (await api('/api/admin/products')).sellers || []; } catch { sellers = []; }
+  }
+  const editing = Boolean(product);
+  const models = ['headphones', 'phone', 'laptop', 'watch', 'band', 'sneaker', 'speaker', 'camera', 'backpack', 'lamp', 'skincare', 'box'];
+
+  openModal(`
+    <div class="modal-head">
+      <h2>${editing ? 'Edit Product & 3D Model' : 'Create New 3D Product'}</h2>
+      <button class="close-btn" aria-label="Close">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="adm-prod-modal-grid">
+        <form class="form-stack" id="adm-prod-form">
+          <div class="form-grid">
+            <div class="field"><label>Product Title</label><input name="title" required value="${esc(product?.title || '')}" placeholder="e.g. Sony WH-1000XM5" /></div>
+            <div class="field"><label>Brand</label><input name="brand" value="${esc(product?.brand || 'SHOPNEX')}" /></div>
+          </div>
+          <div class="field"><label>Description</label><textarea name="description" required>${esc(product?.description || '')}</textarea></div>
+          <div class="form-grid">
+            <div class="field"><label>Category</label><select name="category">${['Mobiles & Tech','Electronics','Fashion','Beauty','Home & Living','Books & Media','Sports'].map(c => `<option ${product?.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
+            <div class="field"><label>3D Model Geometry</label><select name="model3d" id="adm-m3d-select">${models.map(m => `<option value="${m}" ${(product?.model3d || 'headphones') === m ? 'selected' : ''}>${m}</option>`).join('')}</select></div>
+          </div>
+          <div class="form-grid">
+            <div class="field"><label>Selling Price (₹)</label><input name="price" type="number" min="0" required value="${product?.price ?? ''}" /></div>
+            <div class="field"><label>MRP (₹)</label><input name="mrp" type="number" min="0" required value="${product?.mrp ?? ''}" /></div>
+          </div>
+          <div class="form-grid">
+            <div class="field"><label>Stock Quantity</label><input name="stock" type="number" min="0" required value="${product?.stock ?? 20}" /></div>
+            <div class="field"><label>Delivery Charge (₹, Blank = Store Default, 0 = Free)</label><input name="deliveryCharge" type="number" min="0" value="${product?.delivery_charge ?? ''}" placeholder="Store Default" /></div>
+          </div>
+          <div class="form-grid">
+            <div class="field"><label>Assign Seller Account</label>
+              <select name="sellerId">
+                <option value="0">Platform Owned (SHOPNEX)</option>
+                ${sellers.map(s => `<option value="${s.id}" ${product?.seller_id === s.id ? 'selected' : ''}>${esc(s.name)} (${esc(s.email)})</option>`).join('')}
+              </select>
+            </div>
+            <div class="field"><label>Badge (Optional)</label><input name="badge" value="${esc(product?.badge || '')}" placeholder="BESTSELLER, NEW..." /></div>
+          </div>
+          <div class="field"><label>Image URL</label><input name="image" type="url" required value="${esc(product?.image || 'https://images.unsplash.com/photo-1546435770-a3e426bf472b?auto=format&fit=crop&w=900&q=85')}" /></div>
+          <div class="field"><label>Flipkart Affiliate / Product URL (Optional — enables "Buy on Flipkart ↗")</label><input name="flipkartUrl" type="url" value="${esc(product?.flipkart_url || '')}" placeholder="https://www.flipkart.com/..." /></div>
+          <div class="form-error" id="adm-prod-err"></div>
+          <button class="btn btn-primary" type="submit" style="height:42px">${editing ? 'Save Product Changes' : 'Publish Product to Storefront →'}</button>
+        </form>
+
+        <div>
+          <small style="display:block;font-size:10px;font-weight:800;color:var(--muted);margin-bottom:6px">LIVE 3D MODEL PREVIEW</small>
+          <div class="admin-3d-preview" id="adm-3d-stage"></div>
+          <p style="font-size:11px;color:var(--muted);line-height:1.5;margin-top:8px">Drag to rotate the 3D geometry. Changing the 3D Model Geometry updates this preview instantly.</p>
+        </div>
+      </div>
+    </div>
+  `, true);
+
+  const stage = $('#adm-3d-stage');
+  const mountPreview = (model) => {
+    if (active3D) active3D.destroy();
+    active3D = mount3DViewer(stage, { modelType: model, primaryColor: '#2874f0', autoRotate: true, initialZoom: 4.0 });
+  };
+  mountPreview($('#adm-m3d-select').value);
+  $('#adm-m3d-select').addEventListener('change', (e) => mountPreview(e.target.value));
+
+  $('#adm-prod-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const body = Object.fromEntries(new FormData(e.currentTarget).entries());
+    body.price = Number(body.price);
+    body.mrp = Number(body.mrp);
+    body.stock = Number(body.stock);
+    body.deliveryCharge = body.deliveryCharge === '' ? null : Number(body.deliveryCharge);
+    body.sellerId = Number(body.sellerId) || null;
+    try {
+      await api(editing ? `/api/products/${product.id}` : '/api/products', { method: editing ? 'PUT' : 'POST', body: JSON.stringify(body) });
+      closeModal();
+      showToast(editing ? 'Product updated!' : 'Product published!');
+      if (state.tab === 'products') loadTab();
+      else { state.tab = 'products'; renderShell(); }
+    } catch (err) {
+      $('#adm-prod-err').textContent = err.message;
+    }
+  });
+}
+
+async function renderUsersTab(content) {
+  const data = await api('/api/admin/users');
+
+  content.innerHTML = `
+    ${state.lastIssuedCreds ? `
+      <div class="creds-banner">
+        <div>
+          <strong style="color:#15803d;font-size:13px">✓ Staff Credentials Created — Ready to Share</strong>
+          <div class="creds-code">
+            <span>Role: <strong>${esc(state.lastIssuedCreds.role.toUpperCase())}</strong></span>
+            <span>Login ID (Email): <strong>${esc(state.lastIssuedCreds.email)}</strong></span>
+            <span>Password: <strong>${esc(state.lastIssuedCreds.password)}</strong></span>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-primary btn-sm" id="copy-issued-creds">📋 Copy Credentials</button>
+          <button class="btn btn-outline btn-sm" id="dismiss-creds">Dismiss</button>
+        </div>
+      </div>` : ''}
+
+    <div class="card">
+      <div class="card-body">
+        <div class="toolbar">
+          <div class="toolbar-left">
+            <input class="input-search" id="adm-user-search" placeholder="Search name or email..." value="${esc(state.userSearch)}" />
+            <select class="select-input" id="adm-role-filter">
+              <option value="all" ${state.userRoleFilter === 'all' ? 'selected' : ''}>All Roles (${data.users.length})</option>
+              <option value="seller" ${state.userRoleFilter === 'seller' ? 'selected' : ''}>Sellers</option>
+              <option value="manager" ${state.userRoleFilter === 'manager' ? 'selected' : ''}>Managers</option>
+              <option value="delivery" ${state.userRoleFilter === 'delivery' ? 'selected' : ''}>Delivery Partners</option>
+              <option value="admin" ${state.userRoleFilter === 'admin' ? 'selected' : ''}>Admins</option>
+              <option value="customer" ${state.userRoleFilter === 'customer' ? 'selected' : ''}>Customers</option>
+            </select>
+          </div>
+          <button class="btn btn-orange" id="adm-create-staff-btn">＋ Create Seller / Manager / Delivery</button>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Name &amp; Phone</th><th>Email ID</th><th>Role</th><th>Status</th><th>Joined</th><th>Admin Actions</th></tr></thead>
+            <tbody id="adm-users-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  `;
+
+  function paintUsers() {
+    const filtered = data.users.filter(u => {
+      if (state.userRoleFilter !== 'all' && u.role !== state.userRoleFilter) return false;
+      const q = state.userSearch.trim().toLowerCase();
+      if (q && !`${u.name} ${u.email} ${u.role}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    const tbody = $('#adm-users-tbody', content);
+    tbody.innerHTML = filtered.length ? filtered.map(u => {
+      const isSelf = u.id === state.user.id;
+      const rolePill = u.role === 'admin' ? 'pill-dark' : u.role === 'manager' ? 'pill-amber' : u.role === 'seller' ? 'pill-blue' : 'pill-green';
+      return `<tr>
+        <td><strong>${esc(u.name)}</strong>${u.phone ? `<div style="font-size:10.5px;color:var(--muted)">📞 ${esc(u.phone)}</div>` : ''}</td>
+        <td><code>${esc(u.email)}</code></td>
+        <td>
+          ${isSelf ? `<span class="pill ${rolePill}">ADMIN (YOU)</span>` : `
+            <select class="select-input" style="height:30px;font-size:11px" data-change-role="${u.id}">
+              ${['customer', 'seller', 'manager', 'delivery', 'admin'].map(r => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${r.toUpperCase()}</option>`).join('')}
+            </select>`}
+        </td>
+        <td><span class="pill ${u.is_active ? 'pill-green' : 'pill-red'}">${u.is_active ? 'ACTIVE' : 'SUSPENDED'}</span></td>
+        <td>${formatDate(u.created_at)}</td>
+        <td>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button class="btn btn-outline btn-sm" data-reset-pw="${u.id}" data-uname="${esc(u.name)}" data-uemail="${esc(u.email)}">Reset Password</button>
+            ${!isSelf ? `<button class="btn btn-outline btn-sm" data-toggle-user="${u.id}" data-next="${!u.is_active}">${u.is_active ? 'Suspend' : 'Activate'}</button>
+            <button class="btn btn-danger btn-sm" data-del-user="${u.id}">Delete</button>` : ''}
+          </div>
+        </td>
+      </tr>`;
+    }).join('') : '<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:24px">No accounts match this filter.</td></tr>';
+
+    $$('[data-change-role]', tbody).forEach(sel => sel.addEventListener('change', async () => {
+      try {
+        await api(`/api/users/${sel.dataset.changeRole}/role`, { method: 'PATCH', body: JSON.stringify({ role: sel.value }) });
+        showToast('Account role updated.');
+        renderUsersTab(content);
+      } catch (err) { showToast(err.message); renderUsersTab(content); }
+    }));
+    $$('[data-reset-pw]', tbody).forEach(btn => btn.addEventListener('click', () => openResetPasswordModal(Number(btn.dataset.resetPw), btn.dataset.uname, btn.dataset.uemail)));
+    $$('[data-toggle-user]', tbody).forEach(btn => btn.addEventListener('click', async () => {
+      const active = btn.dataset.next === 'true';
+      await api(`/api/admin/users/${btn.dataset.toggleUser}/status`, { method: 'PATCH', body: JSON.stringify({ active }) });
+      showToast(active ? 'Account activated.' : 'Account suspended & signed out.');
+      renderUsersTab(content);
+    }));
+    $$('[data-del-user]', tbody).forEach(btn => btn.addEventListener('click', async () => {
+      try {
+        await api(`/api/admin/users/${btn.dataset.delUser}`, { method: 'DELETE' });
+        showToast('Account deleted.');
+        renderUsersTab(content);
+      } catch (err) { showToast(err.message); }
+    }));
+  }
+
+  paintUsers();
+  $('#copy-issued-creds')?.addEventListener('click', () => {
+    const c = state.lastIssuedCreds;
+    const text = `SHOPNEX ${c.role.toUpperCase()} Login\nURL: ${location.origin}${c.role === 'admin' ? '/admin' : '/'}\nEmail ID: ${c.email}\nPassword: ${c.password}`;
+    navigator.clipboard?.writeText(text).then(() => showToast('Credentials copied to clipboard!')).catch(() => showToast('Copy manually from the box above.'));
+  });
+  $('#dismiss-creds')?.addEventListener('click', () => { state.lastIssuedCreds = null; renderUsersTab(content); });
+  $('#adm-user-search').addEventListener('input', (e) => { state.userSearch = e.target.value; paintUsers(); });
+  $('#adm-role-filter').addEventListener('change', (e) => { state.userRoleFilter = e.target.value; paintUsers(); });
+  $('#adm-create-staff-btn').addEventListener('click', () => openCreateStaffModal());
+}
+
+function openCreateStaffModal() {
+  openModal(`
+    <div class="modal-head">
+      <h2>Create Staff / User Account</h2>
+      <button class="close-btn" aria-label="Close">×</button>
+    </div>
+    <div class="modal-body">
+      <p style="font-size:12px;color:var(--muted);margin-top:0">Create a Seller, Manager, Admin, or Customer account and assign their Login ID &amp; Password directly.</p>
+      <form class="form-stack" id="create-staff-form">
+        <div class="form-grid">
+          <div class="field"><label>Account Role</label>
+            <select name="role" required>
+              <option value="seller">🏪 Seller (Manage own products &amp; orders)</option>
+              <option value="manager">📦 Manager (Manage all products &amp; fulfillment)</option>
+              <option value="delivery">🚚 Delivery Partner (Pick up &amp; deliver orders)</option>
+              <option value="admin">🛡️ Administrator (Full system access)</option>
+              <option value="customer">🛍️ Customer</option>
+            </select>
+          </div>
+          <div class="field"><label>Full Name</label><input name="name" required placeholder="e.g. Vikram Patel" /></div>
+        </div>
+        <div class="form-grid">
+          <div class="field"><label>Login Email ID</label><input name="email" type="email" required placeholder="seller1@yourstore.in" /></div>
+          <div class="field"><label>Phone Number (Optional)</label><input name="phone" placeholder="+91 9876543210" /></div>
+        </div>
+        <div class="field">
+          <label>Assign Password (min 8 chars)</label>
+          <div style="display:flex;gap:8px">
+            <input id="staff-pw-input" name="password" type="text" minlength="8" required style="flex:1" placeholder="Enter or generate password" />
+            <button type="button" class="btn btn-outline" id="gen-staff-pw">⚡ Generate</button>
+          </div>
+        </div>
+        <div class="form-error" id="staff-create-err"></div>
+        <button class="btn btn-orange" type="submit" style="height:42px">Create Account &amp; Issue Credentials →</button>
+      </form>
+    </div>
+  `);
+
+  $('#gen-staff-pw').addEventListener('click', () => { $('#staff-pw-input').value = generatePassword(10); });
+
+  $('#create-staff-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = Object.fromEntries(new FormData(e.currentTarget).entries());
+    try {
+      await api('/api/admin/users', { method: 'POST', body: JSON.stringify(form) });
+      state.lastIssuedCreds = { role: form.role, email: form.email, password: form.password };
+      closeModal();
+      showToast(`${form.role.toUpperCase()} account created!`);
+      state.tab = 'users';
+      renderShell();
+    } catch (err) {
+      $('#staff-create-err').textContent = err.message;
+    }
+  });
+}
+
+function openResetPasswordModal(userId, name, email) {
+  openModal(`
+    <div class="modal-head">
+      <h2>Reset Password — ${esc(name)}</h2>
+      <button class="close-btn" aria-label="Close">×</button>
+    </div>
+    <div class="modal-body">
+      <p style="font-size:12px;color:var(--muted);margin-top:0">Set a new password for <strong>${esc(email)}</strong>. Existing sessions for this account will be signed out.</p>
+      <form class="form-stack" id="reset-pw-form">
+        <div class="field">
+          <label>New Password (min 8 characters)</label>
+          <div style="display:flex;gap:8px">
+            <input id="reset-pw-input" name="password" type="text" minlength="8" required style="flex:1" />
+            <button type="button" class="btn btn-outline" id="gen-reset-pw">⚡ Generate</button>
+          </div>
+        </div>
+        <div class="form-error" id="reset-pw-err"></div>
+        <button class="btn btn-primary" type="submit" style="height:40px">Save New Password →</button>
+      </form>
+    </div>
+  `);
+  $('#gen-reset-pw').addEventListener('click', () => { $('#reset-pw-input').value = generatePassword(10); });
+  $('#reset-pw-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const password = $('#reset-pw-input').value;
+    try {
+      await api(`/api/admin/users/${userId}/password`, { method: 'PATCH', body: JSON.stringify({ password }) });
+      state.lastIssuedCreds = { role: 'staff/user', email, password };
+      closeModal();
+      showToast('Password updated successfully.');
+      loadTab();
+    } catch (err) {
+      $('#reset-pw-err').textContent = err.message;
+    }
+  });
+}
+
+async function renderOrdersTab(content) {
+  const isAdmin = state.user?.role === 'admin';
+  const [data, payCfg] = await Promise.all([
+    api('/api/orders'),
+    isAdmin ? api('/api/admin/payment-settings').catch(() => ({ shippingFee: 0, freeShippingMin: 499 })) : Promise.resolve(null),
+  ]);
+  const partners = data.deliveryPartners || [];
+
+  content.innerHTML = `
+    ${payCfg ? `
+    <div class="card" style="margin-bottom:14px">
+      <div class="card-body">
+        <form id="adm-dc-form" style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;justify-content:space-between">
+          <div>
+            <strong style="font-size:13px;display:block">🚚 Store Delivery Charge Settings</strong>
+            <span style="font-size:11px;color:var(--muted)">Set global delivery charge (0 = Free Delivery). Per-product delivery charge can also be set inside Products → Edit.</span>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end">
+            <div class="field" style="margin:0;min-width:140px">
+              <label for="adm-dc-fee" style="font-size:10.5px">Delivery Charge (₹)</label>
+              <input id="adm-dc-fee" name="shippingFee" type="number" min="0" required value="${Number(payCfg.shippingFee ?? 0)}" style="height:34px" />
+            </div>
+            <div class="field" style="margin:0;min-width:190px">
+              <label for="adm-dc-min" style="font-size:10.5px">Free Above (₹, 0 = Always Charge)</label>
+              <input id="adm-dc-min" name="freeShippingMin" type="number" min="0" required value="${Number(payCfg.freeShippingMin ?? 499)}" style="height:34px" />
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm" style="height:34px;padding:0 14px">Save Delivery Charge</button>
+          </div>
+        </form>
+      </div>
+    </div>` : ''}
+
+    <div class="card">
+      <div class="card-body">
+        <div class="toolbar">
+          <div class="toolbar-left">
+            <input class="input-search" id="adm-order-search" placeholder="Search #order or customer..." value="${esc(state.orderSearch)}" />
+            <select class="select-input" id="adm-order-status">
+              ${['ALL', 'CONFIRMED', 'PACKED', 'SHIPPED', 'DELIVERED', 'CANCELLED'].map(s => `<option value="${s}" ${state.orderStatusFilter === s ? 'selected' : ''}>${s}</option>`).join('')}
+            </select>
+          </div>
+          <span class="pill pill-blue" id="adm-order-count"></span>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Order</th><th>Customer &amp; Address</th><th>Items &amp; Total</th><th>Delivery Partner</th><th>Status &amp; Tracking</th></tr></thead>
+            <tbody id="adm-orders-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  `;
+
+  function paintOrders() {
+    const filtered = data.orders.filter(o => {
+      if (state.orderStatusFilter !== 'ALL' && o.status !== state.orderStatusFilter) return false;
+      const q = state.orderSearch.trim().toLowerCase();
+      if (q && !`#${o.id} ${o.customer_name || ''} ${o.customer_email || ''} ${o.delivery_partner_name || ''}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    $('#adm-order-count', content).textContent = `${filtered.length} orders shown`;
+    const tbody = $('#adm-orders-tbody', content);
+    tbody.innerHTML = filtered.length ? filtered.map(o => {
+      let addr = {};
+      try { addr = JSON.parse(o.address_json || '{}'); } catch {}
+      return `<tr>
+        <td><strong>#${o.id}</strong><div style="font-size:10px;color:var(--muted)">${formatDate(o.created_at)}</div></td>
+        <td>
+          <strong>${esc(o.customer_name || 'Customer')}</strong>
+          <div style="font-size:10.5px;color:var(--muted)">${esc([addr.line1, addr.city, addr.pincode].filter(Boolean).join(', '))}</div>
+          ${addr.phone ? `<div style="font-size:10px;color:var(--muted)">📞 ${esc(addr.phone)}</div>` : ''}
+        </td>
+        <td style="font-size:11px">
+          ${(o.items || []).map(i => `${esc(i.title)} × ${i.quantity}`).join('<br/>')}
+          <div style="margin-top:4px"><strong>${money(o.total)}</strong> · <span style="color:var(--muted)">${esc(o.payment_method)}</span></div>
+        </td>
+        <td>
+          <select class="select-input" style="height:30px;font-size:11px;min-width:155px" data-assign-dp="${o.id}">
+            <option value="0">Unassigned</option>
+            ${partners.map(dp => `<option value="${dp.id}" ${o.delivery_partner_id === dp.id ? 'selected' : ''}>🚚 ${esc(dp.name)}</option>`).join('')}
+          </select>
+          ${o.delivery_notes ? `<div style="font-size:10px;color:var(--muted);margin-top:3px">Note: ${esc(o.delivery_notes)}</div>` : ''}
+        </td>
+        <td>
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+            <select class="select-input" style="height:30px;font-size:11px" data-adm-ostatus="${o.id}" data-prev="${esc(o.status)}">
+              ${['CONFIRMED', 'PACKED', 'SHIPPED', 'DELIVERED', 'CANCELLED'].map(s => `<option value="${s}" ${s === o.status ? 'selected' : ''}>${s}</option>`).join('')}
+            </select>
+            <button class="btn btn-outline btn-sm" data-track-order="${o.id}" data-ref="${esc(o.external_ref || '')}" data-turl="${esc(o.tracking_url || '')}">${o.external_ref ? 'Ref: ' + esc(o.external_ref) : '+ Tracking'}</button>
+            ${o.status !== 'CANCELLED' ? `<button class="btn btn-lime btn-sm" data-adm-livemap="${o.id}">📍 Live Map</button>` : ''}
+          </div>
+          ${o.dp_location_label ? `<div style="font-size:10px;color:var(--blue);margin-top:4px;font-weight:700">📡 ${esc(o.dp_location_label)} (${o.dp_eta_mins ?? '--'}m ETA)</div>` : ''}
+        </td>
+      </tr>`;
+    }).join('') : '<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:24px">No orders match this filter.</td></tr>';
+
+    $$('[data-assign-dp]', tbody).forEach(sel => sel.addEventListener('change', async () => {
+      try {
+        await api(`/api/orders/${sel.dataset.assignDp}/assign-delivery`, { method: 'PATCH', body: JSON.stringify({ partnerId: Number(sel.value) || null }) });
+        showToast('Delivery Partner updated.');
+        renderOrdersTab(content);
+      } catch (err) { showToast(err.message); }
+    }));
+
+    $$('[data-adm-ostatus]', tbody).forEach(sel => sel.addEventListener('change', async () => {
+      try {
+        await api(`/api/orders/${sel.dataset.admOstatus}/status`, { method: 'PATCH', body: JSON.stringify({ status: sel.value }) });
+        showToast(`Order #${sel.dataset.admOstatus} moved to ${sel.value}`);
+        renderOrdersTab(content);
+      } catch (err) {
+        sel.value = sel.dataset.prev;
+        showToast(err.message);
+      }
+    }));
+
+    $$('[data-track-order]', tbody).forEach(btn => btn.addEventListener('click', () => {
+      openFulfillmentModal(Number(btn.dataset.trackOrder), btn.dataset.ref, btn.dataset.turl, content);
+    }));
+    $$('[data-adm-livemap]', tbody).forEach(btn => btn.addEventListener('click', () => {
+      openAdminLiveMapModal(Number(btn.dataset.admLivemap), content);
+    }));
+  }
+
+  paintOrders();
+  $('#adm-order-search').addEventListener('input', (e) => { state.orderSearch = e.target.value; paintOrders(); });
+  $('#adm-order-status').addEventListener('change', (e) => { state.orderStatusFilter = e.target.value; paintOrders(); });
+  $('#adm-dc-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.currentTarget);
+    const shippingFee = Math.max(0, Math.round(Number(fd.get('shippingFee') || 0)));
+    const rawMin = String(fd.get('freeShippingMin') ?? '').trim();
+    const freeShippingMin = rawMin === '' ? 499 : Math.max(0, Math.round(Number(rawMin)));
+    try {
+      await api('/api/admin/payment-settings', {
+        method: 'PUT',
+        body: JSON.stringify({ shippingFee, freeShippingMin }),
+      });
+      showToast(shippingFee === 0 ? 'Delivery Charge set to FREE (₹0)!' : `Delivery Charge updated to ₹${shippingFee}${freeShippingMin > 0 ? ` (Free above ₹${freeShippingMin})` : ' (Always charged)'}.`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+}
+
+function openFulfillmentModal(orderId, currentRef, currentUrl, content) {
+  openModal(`
+    <div class="modal-head">
+      <h2>External / Flipkart Tracking — Order #${orderId}</h2>
+      <button class="close-btn" aria-label="Close">×</button>
+    </div>
+    <div class="modal-body">
+      <form class="form-stack" id="fulfill-form">
+        <div class="field"><label>External / Flipkart Order Ref or AWB</label><input name="externalRef" value="${esc(currentRef)}" placeholder="e.g. OD33019284710 or AWB123456" /></div>
+        <div class="field"><label>Tracking Link (Optional)</label><input name="trackingUrl" type="url" value="${esc(currentUrl)}" placeholder="https://www.flipkart.com/..." /></div>
+        <div class="form-error" id="fulfill-err"></div>
+        <button class="btn btn-primary" type="submit" style="height:40px">Save Tracking Info →</button>
+      </form>
+    </div>
+  `);
+  $('#fulfill-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = Object.fromEntries(new FormData(e.currentTarget).entries());
+    try {
+      await api(`/api/orders/${orderId}/fulfillment`, { method: 'PATCH', body: JSON.stringify(form) });
+      closeModal();
+      showToast(`Tracking updated for Order #${orderId}`);
+      renderOrdersTab(content);
+    } catch (err) { $('#fulfill-err').textContent = err.message; }
+  });
+}
+
+async function openAdminLiveMapModal(orderId, content) {
+  let simTimer = null;
+  let pollTimer = null;
+
+  const stopTimers = () => {
+    if (simTimer) { clearInterval(simTimer); simTimer = null; }
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  };
+
+  openModal(`
+    <div class="modal-head">
+      <h2>Live GPS Tracking — Order #${orderId}</h2>
+      <button class="close-btn" aria-label="Close">×</button>
+    </div>
+    <div class="modal-body" id="adm-map-body">
+      <div>Loading live coordinates...</div>
+    </div>
+  `, true);
+
+  $('#admin-overlay')?.addEventListener('click', (e) => { if (e.target.id === 'admin-overlay') stopTimers(); });
+  $('.close-btn', modalRoot)?.addEventListener('click', stopTimers);
+
+  async function renderMap() {
+    const body = $('#adm-map-body');
+    if (!body) { stopTimers(); return; }
+    const t = await api(`/api/orders/${orderId}/tracking`);
+    const minLat = Math.min(t.hubLat, t.destLat, t.dpLat) - 0.012;
+    const maxLat = Math.max(t.hubLat, t.destLat, t.dpLat) + 0.012;
+    const minLng = Math.min(t.hubLng, t.destLng, t.dpLng) - 0.015;
+    const maxLng = Math.max(t.hubLng, t.destLng, t.dpLng) + 0.015;
+    const px = (lng) => Math.max(46, Math.min(554, 46 + ((lng - minLng) / Math.max(0.0001, maxLng - minLng)) * 508));
+    const py = (lat) => Math.max(36, Math.min(204, 204 - ((lat - minLat) / Math.max(0.0001, maxLat - minLat)) * 168));
+    const hx = px(t.hubLng), hy = py(t.hubLat), dx = px(t.destLng), dy = py(t.destLat), rx = px(t.dpLng), ry = py(t.dpLat);
+
+    body.innerHTML = `
+      <div class="live-map-box">
+        <svg viewBox="0 0 600 240" width="100%" height="100%">
+          <line x1="${hx}" y1="${hy}" x2="${dx}" y2="${dy}" stroke="rgba(255,255,255,0.22)" stroke-width="4" stroke-dasharray="7 6"/>
+          <line x1="${hx}" y1="${hy}" x2="${rx}" y2="${ry}" stroke="#d9fb61" stroke-width="4.5" stroke-linecap="round"/>
+          <g transform="translate(${hx},${hy})"><circle r="11" fill="#1e3a8a" stroke="#93c5fd" stroke-width="2"/><text text-anchor="middle" dy="4" font-size="11">🏢</text></g>
+          <g transform="translate(${dx},${dy})"><circle r="11" fill="#14532d" stroke="#86efac" stroke-width="2"/><text text-anchor="middle" dy="4" font-size="11">🏠</text></g>
+          <g transform="translate(${rx},${ry})"><circle r="13" fill="#2874f0" stroke="#d9fb61" stroke-width="2.5"/><text text-anchor="middle" dy="4.5" font-size="13">🛵</text></g>
+        </svg>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px">
+        <div>
+          <strong>📍 ${esc(t.locationLabel)}</strong>
+          <div style="font-size:11px;color:var(--muted)">Status: ${esc(t.status)} · ETA: ~${t.etaMins} mins · GPS: ${Number(t.dpLat).toFixed(4)}, ${Number(t.dpLng).toFixed(4)}</div>
+        </div>
+        ${!['DELIVERED', 'CANCELLED'].includes(t.status) ? `<button class="btn btn-primary btn-sm" id="adm-sim-rider" ${simTimer ? 'disabled' : ''}>${simTimer ? '🚗 Simulating...' : '🚗 Simulate Rider Movement'}</button>` : ''}
+      </div>
+    `;
+    $('#adm-sim-rider')?.addEventListener('click', () => {
+      if (simTimer) return;
+      let step = 0;
+      const labels = ['Dispatched from Hub', 'On Main Road', 'Near Sector Cross', 'Entering Delivery Area', 'At Customer Gate'];
+      simTimer = setInterval(async () => {
+        step++;
+        const ratio = Math.min(1, step / labels.length);
+        const lat = Number((t.hubLat + (t.destLat - t.hubLat) * ratio).toFixed(5));
+        const lng = Number((t.hubLng + (t.destLng - t.hubLng) * ratio).toFixed(5));
+        try {
+          await api(`/api/orders/${orderId}/location`, { method: 'POST', body: JSON.stringify({ lat, lng, label: labels[step - 1], etaMins: Math.max(1, Math.round((1 - ratio) * 20)) }) });
+          if (step >= labels.length) {
+            clearInterval(simTimer); simTimer = null;
+            showToast('Simulation finished!');
+            renderOrdersTab(content);
+          }
+          await renderMap();
+        } catch { clearInterval(simTimer); simTimer = null; }
+      }, 1500);
+      renderMap();
+    });
+  }
+
+  await renderMap();
+  pollTimer = setInterval(renderMap, 3000);
+}
+
+async function renderReviewsTab(content) {
+  const data = await api('/api/admin/reviews');
+  content.innerHTML = `
+    <div class="card">
+      <div class="card-head"><h2>Customer Reviews (${data.reviews.length})</h2></div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>Product</th><th>Reviewer</th><th>Rating</th><th>Review</th><th>Date</th><th>Action</th></tr></thead>
+          <tbody>
+            ${data.reviews.length ? data.reviews.map(r => `
+              <tr>
+                <td><strong>${esc(r.product_title)}</strong></td>
+                <td>${esc(r.user_name)}</td>
+                <td><span class="pill pill-green">★ ${r.rating}</span></td>
+                <td><strong>${esc(r.title)}</strong><div style="font-size:11px;color:var(--muted)">${esc(r.comment)}</div></td>
+                <td>${formatDate(r.created_at)}</td>
+                <td><button class="btn btn-danger btn-sm" data-del-rev="${r.id}">Delete</button></td>
+              </tr>`).join('') : '<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:24px">No reviews yet.</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  $$('[data-del-rev]', content).forEach(btn => btn.addEventListener('click', async () => {
+    await api(`/api/admin/reviews/${btn.dataset.delRev}`, { method: 'DELETE' });
+    showToast('Review deleted & product rating recalculated.');
+    renderReviewsTab(content);
+  }));
+}
+
+async function renderEmailSettingsTab(content) {
+  const [cfg, payCfg] = await Promise.all([api('/api/admin/email-settings'), api('/api/admin/payment-settings')]);
+  const prov = cfg.provider || 'gmail';
+  content.innerHTML = `
+    <div class="split-grid">
+      <div class="card">
+        <div class="card-head">
+          <h2>Email &amp; OTP Provider</h2>
+          <span class="pill ${cfg.configured ? 'pill-green' : 'pill-amber'}">${cfg.configured ? `${esc(prov.toUpperCase())} CONNECTED` : 'PREVIEW MODE'}</span>
+        </div>
+        <div class="card-body">
+          <form class="form-stack" id="gmail-cfg-form">
+            <div class="field">
+              <label for="email-provider">Email Delivery Provider</label>
+              <select id="email-provider" name="provider">
+                <option value="gmail" ${prov === 'gmail' ? 'selected' : ''}>Gmail App Password (SMTP)</option>
+                <option value="brevo" ${prov === 'brevo' ? 'selected' : ''}>Brevo API (Free 300/day — Best Primary Inbox)</option>
+                <option value="resend" ${prov === 'resend' ? 'selected' : ''}>Resend API (Custom Domain Primary Inbox)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="smtp-user">Sender Email Address</label>
+              <input id="smtp-user" name="smtpUser" type="email" value="${esc(cfg.smtpUser)}" placeholder="yourstore@gmail.com" />
+            </div>
+            <div class="field" id="smtp-pass-wrap" ${prov !== 'gmail' ? 'hidden' : ''}>
+              <label for="smtp-pass">16-Digit Google App Password ${cfg.hasPassword ? '(Saved — leave blank to keep existing)' : ''}</label>
+              <input id="smtp-pass" name="smtpPass" type="password" placeholder="xxxx xxxx xxxx xxxx" />
+            </div>
+            <div class="field" id="api-key-wrap" ${prov === 'gmail' ? 'hidden' : ''}>
+              <label for="email-api-key">Provider API Key ${cfg.hasApiKey ? '(Saved — leave blank to keep existing)' : ''}</label>
+              <input id="email-api-key" name="apiKey" type="password" placeholder="xkeysib-... or re_..." />
+            </div>
+            <div class="field">
+              <label for="smtp-name">Display Sender Name</label>
+              <input id="smtp-name" name="fromName" value="${esc(cfg.fromName || 'SHOPNEX')}" placeholder="SHOPNEX" />
+            </div>
+            <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer">
+              <input type="checkbox" name="allowPreview" ${cfg.allowPreview ? 'checked' : ''} />
+              Allow on-screen preview OTP if email provider is not configured
+            </label>
+            <div class="form-error" id="gmail-cfg-err"></div>
+            <button class="btn btn-primary" type="submit" style="height:41px">Save Email OTP Settings →</button>
+          </form>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Why Spam Happens &amp; Primary Inbox Fix</h2></div>
+        <div class="card-body">
+          <p style="margin:0 0 10px;font-size:12px;color:#475569;line-height:1.55">
+            <strong>Tip for Primary Inbox:</strong> Sending automated OTPs from a personal <code>@gmail.com</code> via home PC IP often triggers Gmail's Spam filter (especially when sending to yourself).
+          </p>
+          <ol style="margin:0 0 16px;padding-left:18px;display:grid;gap:7px;font-size:12px;color:#475569;line-height:1.5">
+            <li><strong>Quick fix on Gmail:</strong> Open the email in Spam once and click <strong>"Report not spam"</strong> — future OTPs from this sender land in Inbox.</li>
+            <li><strong>Best production fix:</strong> Switch provider to <strong>Brevo API</strong> (free 300 emails/day at <code>brevo.com</code>) so DKIM-signed cloud servers deliver OTPs straight to Primary Inbox.</li>
+          </ol>
+          <form class="form-stack" id="gmail-test-form" style="padding-top:12px;border-top:1px solid var(--line)">
+            <div class="field">
+              <label for="test-email-to">Send Test OTP Email To</label>
+              <input id="test-email-to" name="to" type="email" required value="${esc(state.user.email)}" placeholder="customer@gmail.com" />
+            </div>
+            <button class="btn btn-lime" type="submit" style="height:39px">✉️ Send Test OTP Email</button>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <div class="card-head">
+        <h2>💳 Own UPI QR Payment Gateway &amp; Tax Invoice Setup</h2>
+        <span class="pill pill-green">${esc(payCfg.upiId)}</span>
+      </div>
+      <div class="card-body">
+        <form class="form-stack" id="pay-cfg-form">
+          <div class="form-grid">
+            <div class="field">
+              <label for="pay-upi-id">Your Business / Personal UPI ID (GPay, PhonePe, Paytm)</label>
+              <input id="pay-upi-id" name="upiId" required value="${esc(payCfg.upiId)}" placeholder="yourname@okicici or mobile@ybl" />
+            </div>
+            <div class="field">
+              <label for="pay-merch-name">Store / Merchant Name (Shown on UPI QR &amp; PDF Invoice)</label>
+              <input id="pay-merch-name" name="merchantName" required value="${esc(payCfg.merchantName)}" placeholder="SHOPNEX Commerce" />
+            </div>
+          </div>
+          <div class="form-grid">
+            <div class="field">
+              <label for="pay-gstin">GSTIN / Tax Registration No. (Shown on Invoice)</label>
+              <input id="pay-gstin" name="gstin" value="${esc(payCfg.gstin)}" placeholder="23AABCS1429B1Z5" />
+            </div>
+            <div class="field">
+              <label for="pay-ship-fee">Delivery Charge (₹) — Set 0 for Free Delivery</label>
+              <input id="pay-ship-fee" name="shippingFee" type="number" min="0" value="${Number(payCfg.shippingFee ?? 0)}" />
+            </div>
+          </div>
+          <div class="field" style="max-width:340px">
+            <label for="pay-free-min">Free Delivery Above (₹, 0 = Always Charge)</label>
+            <input id="pay-free-min" name="freeShippingMin" type="number" min="0" value="${Number(payCfg.freeShippingMin ?? 499)}" />
+          </div>
+          <div class="form-error" id="pay-cfg-err"></div>
+          <div><button class="btn btn-primary" type="submit" style="height:40px">Save UPI Gateway &amp; Delivery Fee →</button></div>
+        </form>
+      </div>
+    </div>
+  `;
+
+  $('#pay-cfg-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = $('#pay-cfg-err');
+    errEl.textContent = '';
+    const fd = new FormData(e.currentTarget);
+    const rawMin = String(fd.get('freeShippingMin') ?? '').trim();
+    try {
+      await api('/api/admin/payment-settings', {
+        method: 'PUT',
+        body: JSON.stringify({
+          upiId: fd.get('upiId'),
+          merchantName: fd.get('merchantName'),
+          gstin: fd.get('gstin'),
+          shippingFee: Math.max(0, Math.round(Number(fd.get('shippingFee') || 0))),
+          freeShippingMin: rawMin === '' ? 499 : Math.max(0, Math.round(Number(rawMin))),
+        }),
+      });
+      showToast('UPI QR & Invoice settings saved!');
+      renderEmailSettingsTab(content);
+    } catch (err) { errEl.textContent = err.message; }
+  });
+
+  $('#email-provider').addEventListener('change', (e) => {
+    const isGmail = e.target.value === 'gmail';
+    $('#smtp-pass-wrap').hidden = !isGmail;
+    $('#api-key-wrap').hidden = isGmail;
+  });
+
+  $('#gmail-cfg-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.currentTarget);
+    try {
+      await api('/api/admin/email-settings', {
+        method: 'PUT',
+        body: JSON.stringify({
+          provider: fd.get('provider'),
+          smtpUser: fd.get('smtpUser'),
+          smtpPass: fd.get('smtpPass'),
+          apiKey: fd.get('apiKey'),
+          fromName: fd.get('fromName'),
+          allowPreview: fd.get('allowPreview') === 'on',
+        }),
+      });
+      showToast('Email OTP settings saved!');
+      renderEmailSettingsTab(content);
+    } catch (err) { $('#gmail-cfg-err').textContent = err.message; }
+  });
+
+  $('#gmail-test-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('button[type="submit"]', e.currentTarget);
+    btn.disabled = true;
+    btn.textContent = 'Sending test email...';
+    try {
+      const res = await api('/api/admin/email-test', { method: 'POST', body: JSON.stringify({ to: $('#test-email-to').value.trim() }) });
+      showToast(res.message);
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '✉️ Send Test OTP Email';
+    }
+  });
+}
+
+async function renderSupportTab(content) {
+  let activeTicketId = null;
+  let statusFilter = 'ALL';
+  const res = await api('/api/support/tickets');
+  let tickets = res.tickets || [];
+  if (tickets.length) activeTicketId = tickets[0].id;
+
+  const badgeClass = (st) => st === 'RESOLVED' ? 'pill-green' : st === 'IN_PROGRESS' ? 'pill-blue' : 'pill-amber';
+  const fmtTime = (val) => {
+    const raw = String(val || '');
+    const norm = raw.includes('T') ? raw : `${raw.replace(' ', 'T')}Z`;
+    const d = new Date(norm);
+    return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  };
+
+  content.innerHTML = `
+    <div class="adm-support-grid">
+      <div class="card">
+        <div class="card-head">
+          <h2>Customer Tickets (<span id="adm-tkt-cnt">${tickets.length}</span>)</h2>
+          <select id="adm-tkt-filter" class="select-input" style="height:32px;font-size:11px">
+            <option value="ALL">All</option>
+            <option value="OPEN">Open</option>
+            <option value="IN_PROGRESS">In Progress</option>
+            <option value="RESOLVED">Resolved</option>
+          </select>
+        </div>
+        <div class="card-body">
+          <div class="adm-ticket-list" id="adm-ticket-list"></div>
+        </div>
+      </div>
+
+      <div class="card" id="adm-ticket-detail">
+        <div class="card-body" style="color:var(--muted)">Select a customer message to view and reply.</div>
+      </div>
+    </div>
+  `;
+
+  async function renderTicketDetail() {
+    const detail = $('#adm-ticket-detail', content);
+    if (!activeTicketId) {
+      detail.innerHTML = '<div class="card-body" style="color:var(--muted)">No customer support tickets yet.</div>';
+      return;
+    }
+    try {
+      const data = await api(`/api/support/tickets/${activeTicketId}/messages`);
+      const t = data.ticket;
+      const msgs = data.messages || [];
+      detail.innerHTML = `
+        <div class="card-head">
+          <div>
+            <h2>#${t.id} · ${esc(t.subject)}</h2>
+            <div style="font-size:11px;color:var(--muted);margin-top:2px">
+              Customer: <strong>${esc(t.customer_name)}</strong> (${esc(t.customer_email)}${t.customer_phone ? ` · ${esc(t.customer_phone)}` : ''})
+              ${t.order_id ? ` · <strong>Order #${t.order_id}</strong>` : ''} · Category: ${esc(t.category)}
+            </div>
+          </div>
+          <select id="adm-tkt-status-sel" class="select-input" style="height:34px">
+            ${['OPEN', 'IN_PROGRESS', 'RESOLVED'].map(s => `<option value="${s}" ${t.status === s ? 'selected' : ''}>${s}</option>`).join('')}
+          </select>
+        </div>
+        <div class="card-body">
+          <div class="adm-chat-thread" id="adm-chat-thread">
+            ${msgs.map(m => {
+              const isStaff = ['admin', 'manager'].includes(m.sender_role);
+              return `
+                <div class="adm-chat-msg ${isStaff ? 'staff' : 'customer'}">
+                  <div class="adm-chat-meta">${isStaff ? (m.sender_role === 'admin' ? '🛡️ Admin' : '🧭 Manager') : '👤 Customer'} · ${esc(m.sender_name)} · ${esc(fmtTime(m.created_at))}</div>
+                  <div>${esc(m.message)}</div>
+                </div>`;
+            }).join('')}
+          </div>
+          <form class="form-stack" id="adm-reply-form">
+            <div style="display:flex;gap:8px">
+              <input id="adm-reply-input" required maxlength="1000" placeholder="Reply to ${esc(t.customer_name)} as Admin..." style="flex:1;height:40px;border:1px solid #cbd5e1;border-radius:8px;padding:0 12px;font-size:12.5px" />
+              <button class="btn btn-primary" type="submit">Send Reply →</button>
+            </div>
+          </form>
+        </div>
+      `;
+      const thread = $('#adm-chat-thread', detail);
+      if (thread) thread.scrollTop = thread.scrollHeight;
+
+      $('#adm-tkt-status-sel', detail)?.addEventListener('change', async (e) => {
+        try {
+          await api(`/api/support/tickets/${t.id}/status`, { method: 'PATCH', body: JSON.stringify({ status: e.target.value }) });
+          showToast(`Ticket #${t.id} marked ${e.target.value}`);
+          const latest = await api('/api/support/tickets');
+          tickets = latest.tickets || [];
+          renderTicketList();
+        } catch (err) { showToast(err.message); }
+      });
+
+      $('#adm-reply-form', detail)?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const inp = $('#adm-reply-input', detail);
+        const msg = inp.value.trim();
+        if (!msg) return;
+        const btn = $('button[type="submit"]', e.currentTarget);
+        btn.disabled = true;
+        try {
+          await api(`/api/support/tickets/${t.id}/messages`, { method: 'POST', body: JSON.stringify({ message: msg }) });
+          showToast('Reply sent to customer!');
+          const latest = await api('/api/support/tickets');
+          tickets = latest.tickets || [];
+          renderTicketList();
+          await renderTicketDetail();
+        } catch (err) {
+          showToast(err.message);
+          btn.disabled = false;
+        }
+      });
+    } catch (err) {
+      detail.innerHTML = `<div class="card-body" style="color:var(--red)">${esc(err.message)}</div>`;
+    }
+  }
+
+  function renderTicketList() {
+    const listEl = $('#adm-ticket-list', content);
+    const filtered = statusFilter === 'ALL' ? tickets : tickets.filter(t => t.status === statusFilter);
+    $('#adm-tkt-cnt', content).textContent = filtered.length;
+    if (!filtered.length) {
+      listEl.innerHTML = '<div style="font-size:12px;color:var(--muted);padding:10px">No tickets in this filter.</div>';
+      return;
+    }
+    listEl.innerHTML = filtered.map(t => `
+      <button type="button" class="adm-ticket-item ${t.id === activeTicketId ? 'active' : ''}" data-adm-tkt="${t.id}">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+          <strong style="font-size:12px">#${t.id} · ${esc(t.customer_name || 'Customer')}</strong>
+          <span class="pill ${badgeClass(t.status)}">${esc(t.status)}</span>
+        </div>
+        <div style="font-size:11.5px;font-weight:700;color:var(--ink);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(t.subject)}</div>
+        <div style="font-size:10.5px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${t.order_id ? `Order #${t.order_id} · ` : ''}${esc(t.last_message || '')}</div>
+      </button>
+    `).join('');
+    $$('[data-adm-tkt]', listEl).forEach(btn => btn.addEventListener('click', () => {
+      activeTicketId = Number(btn.dataset.admTkt);
+      renderTicketList();
+      renderTicketDetail();
+    }));
+  }
+
+  $('#adm-tkt-filter', content).addEventListener('change', (e) => {
+    statusFilter = e.target.value;
+    renderTicketList();
+  });
+
+  renderTicketList();
+  await renderTicketDetail();
+}
+
+init();

@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#2874f0" />
+    <meta name="description" content="SHOPNEX — India's 3D-first smart marketplace with Flipkart-style deals, instant delivery check, and interactive 360° 3D products." />
+    <title>SHOPNEX — Interactive 3D Marketplace &amp; Smart Deals</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+    <link rel="apple-touch-icon" sizes="192x192" href="/icon-192.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="/styles.css?v=20261219-live" />
+  </head>
+  <body>
+    <div class="announce-bar">
+      <span class="announce-spark">⚡</span>
+      <strong>BIG 3D SAVING DAYS</strong>
+      <span class="announce-divider">·</span>
+      Extra 10% Bank Off + Code <code>SHOPNEX10</code>
+      <span class="announce-divider">·</span>
+      Free Delivery over ₹499
+      <button type="button" class="announce-pill" id="install-app-btn" style="cursor:pointer">📲 Install Phone App</button>
+    </div>
+
+    <header class="site-header">
+      <div class="header-main wrap">
+        <a class="brand" href="#top" aria-label="SHOPNEX home">
+          <span class="brand-mark">S<span>✳</span></span>
+          <span class="brand-copy">
+            <span class="brand-word">shopnex<span class="brand-period">.</span></span>
+            <span class="brand-sub">Explore <em>Plus ✦</em></span>
+          </span>
+        </a>
+
+        <button class="pincode-pill" id="header-pincode-btn" title="Change delivery PIN code">
+          <span class="pin-dot">📍</span>
+          <span class="pin-copy">
+            <small>Deliver to</small>
+            <strong id="header-pincode-label">560001 · Bengaluru</strong>
+          </span>
+        </button>
+
+        <div class="search-wrap">
+          <form class="search-box" id="search-form" role="search">
+            <span class="search-symbol" aria-hidden="true">⌕</span>
+            <input id="search-input" type="search" placeholder="Search for products, brands, 3D gadgets &amp; more..." autocomplete="off" />
+            <kbd>⌘ K</kbd>
+            <button class="search-submit" aria-label="Search">→</button>
+          </form>
+          <div class="search-dropdown" id="search-dropdown" hidden></div>
+        </div>
+
+        <div class="header-actions">
+          <div class="supercoin-chip" id="supercoin-chip" title="SHOPNEX SuperCoins">
+            <span>🪙</span>
+            <strong id="supercoin-count">120</strong>
+          </div>
+          <button class="icon-action wishlist-action" id="wishlist-button" aria-label="Saved favourites">
+            <span class="wishlist-icon">♡</span>
+            <span class="wishlist-label">Wishlist</span>
+            <span class="wishlist-count" id="wishlist-count">0</span>
+          </button>
+          <button class="icon-action account-action" id="account-button">
+            <span class="action-icon">♙</span>
+            <span class="action-copy">
+              <small id="account-eyebrow">HEY, THERE</small>
+              <strong id="account-label">Login</strong>
+            </span>
+          </button>
+          <button class="cart-button" id="cart-button">
+            <span class="cart-bag">🛒</span>
+            <span class="cart-label">Cart</span>
+            <span class="cart-count" id="cart-count">0</span>
+          </button>
+        </div>
+      </div>
+
+      <nav class="category-nav wrap" aria-label="Main navigation">
+        <div class="nav-categories" id="nav-categories"></div>
+        <div class="nav-right">
+          <a href="#flash-deals">Top Offers <span>⚡</span></a>
+          <button id="orders-shortcut">My Orders <span>↗</span></button>
+          <button id="seller-link">Become a Seller <span>↗</span></button>
+        </div>
+      </nav>
+    </header>
+
+    <main id="top">
+      <!-- Hero Banner with Live Interactive 3D Showcase -->
+      <section class="hero wrap">
+        <div class="hero-copy">
+          <div class="eyebrow-pill"><span class="live-dot"></span> INTERACTIVE 3D SHOPPING STUDIO</div>
+          <h1>Spin, inspect &amp; shop in <span>3D.</span></h1>
+          <p>Flipkart-speed deals meet interactive 360° 3D product previews. Drag any product below to rotate, switch colors, and check instant delivery.</p>
+          <div class="hero-actions">
+            <a href="#deals" class="button button-lime">Shop Big Deals <span>↗</span></a>
+            <button class="button button-hero-login" id="hero-login-cta">Login / Join Plus <span>→</span></button>
+          </div>
+          <div class="hero-offer-strip">
+            <span>🏦 10% Instant HDFC Bank Off</span>
+            <span>🚚 Next-Day Express Delivery</span>
+            <span>🔄 7-Day Easy Replacement</span>
+          </div>
+        </div>
+
+        <div class="hero-3d-stage">
+          <div class="hero-3d-topbar">
+            <span class="badge-3d-live">● LIVE 3D STUDIO</span>
+            <div class="hero-3d-switcher" id="hero-3d-switcher">
+              <button class="active" data-hero-model="headphones" data-hero-color="#2874f0" data-hero-title="Sonic Pro ANC">Headphones</button>
+              <button data-hero-model="phone" data-hero-color="#24478f" data-hero-title="NexPhone 15 Pro">Phone 5G</button>
+              <button data-hero-model="sneaker" data-hero-color="#e63946" data-hero-title="AeroRun Sneakers">Sneakers</button>
+              <button data-hero-model="watch" data-hero-color="#d48c70" data-hero-title="Minimalist Chrono">Watch</button>
+            </div>
+          </div>
+          <div class="hero-3d-canvas" id="hero-3d-canvas" aria-label="Interactive 3D product preview"></div>
+          <div class="hero-3d-footer">
+            <div>
+              <strong id="hero-3d-name">Sonic Pro ANC</strong>
+              <small>Drag to rotate 360° · Scroll to zoom</small>
+            </div>
+            <div class="hero-3d-controls">
+              <button id="hero-3d-explode" title="Exploded View">✦ Explode</button>
+              <button id="hero-3d-wire" title="Wireframe X-Ray">◈ X-Ray</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Flipkart-Style Deals of the Day Strip -->
+      <section class="flash-deals wrap" id="flash-deals">
+        <div class="flash-head">
+          <div class="flash-title">
+            <span class="flash-bolt">⚡</span>
+            <div>
+              <h2>Deals of the Day</h2>
+              <small>Hand-picked 3D drops with limited-time Bank &amp; SuperCoin offers</small>
+            </div>
+          </div>
+          <div class="flash-timer" aria-label="Sale countdown">
+            <span>Ends in</span>
+            <strong id="countdown-timer">04h : 29m : 59s</strong>
+          </div>
+        </div>
+        <div class="flash-rail" id="flash-rail"></div>
+      </section>
+
+      <!-- Shop by Category -->
+      <section class="category-section wrap">
+        <div class="section-heading compact-heading">
+          <div><span class="kicker">CURATED DEPARTMENTS</span><h2>Shop by <em>category.</em></h2></div>
+          <a href="#deals" class="text-link">View full catalog <span>→</span></a>
+        </div>
+        <div class="category-tiles" id="category-tiles"></div>
+      </section>
+
+      <!-- Flipkart-Style Filter Sidebar + 3D Product Grid -->
+      <section class="product-section wrap" id="deals">
+        <div class="section-heading product-heading">
+          <div>
+            <span class="kicker"><span class="live-dot"></span> FLIPKART-GRADE CATALOG · 3D ENABLED</span>
+            <h2 id="products-title">All verified <em>products.</em></h2>
+            <p id="products-subtitle">Hover cards for 3D tilt, or open any item for full 360° WebGL inspection.</p>
+          </div>
+          <div class="catalog-controls">
+            <button class="filter-toggle-btn" id="mobile-filter-toggle">☰ Filters</button>
+            <div class="sort-box">
+              <label for="sort-select">Sort by</label>
+              <select id="sort-select">
+                <option value="featured">Popularity &amp; Featured</option>
+                <option value="price-low">Price — Low to High</option>
+                <option value="price-high">Price — High to Low</option>
+                <option value="rating">Customer Rating ★</option>
+                <option value="discount">Biggest Discount %</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="catalog-layout">
+          <aside class="filter-sidebar" id="filter-sidebar">
+            <div class="filter-head">
+              <strong>Filters</strong>
+              <button id="clear-all-filters">CLEAR ALL</button>
+            </div>
+
+            <div class="filter-group">
+              <h4>CATEGORIES</h4>
+              <div class="filter-options" id="filter-categories"></div>
+            </div>
+
+            <div class="filter-group">
+              <h4>MAX PRICE</h4>
+              <div class="price-slider-wrap">
+                <input type="range" id="filter-price-range" min="1000" max="85000" step="500" value="85000" />
+                <div class="price-range-labels">
+                  <span>₹0</span>
+                  <strong id="filter-price-value">Any price</strong>
+                </div>
+              </div>
+              <div class="quick-price-chips" id="quick-price-chips">
+                <button data-max-price="1500">Under ₹1,500</button>
+                <button data-max-price="3000">Under ₹3,000</button>
+                <button data-max-price="5000">Under ₹5,000</button>
+                <button data-max-price="85000">All</button>
+              </div>
+            </div>
+
+            <div class="filter-group">
+              <h4>CUSTOMER RATINGS</h4>
+              <label class="check-row"><input type="radio" name="rating-filter" value="0" checked /> All Ratings</label>
+              <label class="check-row"><input type="radio" name="rating-filter" value="4.5" /> 4.5★ &amp; above</label>
+              <label class="check-row"><input type="radio" name="rating-filter" value="4" /> 4★ &amp; above</label>
+            </div>
+
+            <div class="filter-group">
+              <h4>DISCOUNT</h4>
+              <label class="check-row"><input type="radio" name="discount-filter" value="0" checked /> Any Discount</label>
+              <label class="check-row"><input type="radio" name="discount-filter" value="30" /> 30% or more</label>
+              <label class="check-row"><input type="radio" name="discount-filter" value="40" /> 40% or more</label>
+            </div>
+
+            <div class="filter-group">
+              <h4>ASSURANCE &amp; STOCK</h4>
+              <label class="check-row"><input type="checkbox" id="filter-assured" /> <span class="assured-mini">s-Assured</span> Only</label>
+              <label class="check-row"><input type="checkbox" id="filter-instock" /> Exclude Out of Stock</label>
+            </div>
+          </aside>
+
+          <div class="catalog-main">
+            <div class="active-chips" id="active-chips"></div>
+            <div class="product-grid" id="product-grid">
+              <div class="loading-state">Loading 3D-ready catalog...</div>
+            </div>
+            <div class="view-all-wrap">
+              <button class="button button-outline" id="clear-filter">Reset all filters <span>→</span></button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Recently Viewed Strip -->
+      <section class="recent-section wrap" id="recent-section" hidden>
+        <div class="section-heading compact-heading">
+          <div><span class="kicker">PICK UP WHERE YOU LEFT OFF</span><h2>Recently <em>viewed.</em></h2></div>
+        </div>
+        <div class="recent-rail" id="recent-rail"></div>
+      </section>
+
+      <section class="manifesto wrap">
+        <div class="manifesto-stamp">SHOP<br />3D<br /><span>FEEL</span><br />BIG ✳</div>
+        <div class="manifesto-copy">
+          <span class="kicker">BUILT FOR CONFIDENT BUYING</span>
+          <h2>Inspect every angle before it <em>arrives.</em></h2>
+        </div>
+        <div class="manifesto-right">
+          <p>Why guess from flat photos? Spin products in real-time 3D, compare specs side-by-side, verify PIN delivery speed, and pay via UPI, Card, or Cash on Delivery.</p>
+          <a class="text-link" href="#about">Explore SHOPNEX Plus <span>↗</span></a>
+        </div>
+        <span class="manifesto-scribble">✳</span>
+      </section>
+
+      <section class="promise-section wrap" id="about">
+        <div class="promise-card"><span class="promise-icon">⚡</span><div><strong>Express 1-Day Delivery</strong><span>Live PIN code tracking across India.</span></div></div>
+        <div class="promise-card"><span class="promise-icon">🛡️</span><div><strong>SHOPNEX s-Assured</strong><span>6-stage quality check &amp; buyer protection.</span></div></div>
+        <div class="promise-card"><span class="promise-icon">🔄</span><div><strong>7-Day Easy Returns</strong><span>Instant pickup &amp; zero-hassle refunds.</span></div></div>
+        <div class="promise-card"><span class="promise-icon">🪙</span><div><strong>SuperCoin Rewards</strong><span>Earn coins &amp; unlock coupon discounts.</span></div></div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="footer-main wrap">
+        <div class="footer-brand">
+          <a class="brand brand-light" href="#top"><span class="brand-mark">S<span>✳</span></span><span class="brand-word">shopnex<span class="brand-period">.</span></span></a>
+          <p>Interactive 3D e-commerce with Flipkart-grade speed, smart comparisons, and instant delivery.</p>
+          <div class="social-dots"><a href="#">ig</a><a href="#">in</a><a href="#">↗</a></div>
+        </div>
+        <div class="footer-column">
+          <strong>Customer Care</strong>
+          <a href="#about">Help Centre &amp; FAQs</a>
+          <a href="#about">7-Day Replacement</a>
+          <a href="#about">Shipping &amp; Tracking</a>
+          <a href="#flash-deals">Bank &amp; EMI Offers</a>
+        </div>
+        <div class="footer-column">
+          <strong>Explore SHOPNEX</strong>
+          <a href="#deals">3D Product Studio</a>
+          <a href="#flash-deals">Deals of the Day</a>
+          <button id="footer-login">Sign In / Register</button>
+          <button id="footer-seller">Become a Seller</button>
+        </div>
+        <div class="footer-column newsletter">
+          <span class="kicker">INSTANT SALE ALERTS</span>
+          <strong>Get Big 3D Drop alerts before anyone else.</strong>
+          <form id="newsletter-form"><input type="email" placeholder="Your email address" required /><button aria-label="Subscribe">→</button></form>
+          <small>Use code <strong>SHOPNEX10</strong> at checkout for 10% off.</small>
+        </div>
+      </div>
+      <div class="footer-bottom wrap">
+        <span>© 2026 SHOPNEX Commerce. All rights reserved.</span>
+        <div><a href="#">Privacy</a><a href="#">Terms</a><a href="#">Buyer Protection</a></div>
+        <span>Powered by 3D WebGL Studio <b>✳</b></span>
+      </div>
+    </footer>
+
+    <!-- Floating Product Compare Bar -->
+    <div class="compare-bar" id="compare-bar" hidden></div>
+
+    <!-- Mobile App-Style Bottom Navigation Bar -->
+    <nav class="mobile-bottom-nav" aria-label="Mobile quick navigation">
+      <button id="mob-nav-home" type="button"><span>🏠</span><small>Home</small></button>
+      <button id="mob-nav-cats" type="button"><span>📂</span><small>Shop</small></button>
+      <button id="mob-nav-cart" type="button"><span>🛒</span><small>Cart</small><b class="mob-badge" id="mob-cart-count">0</b></button>
+      <button id="mob-nav-orders" type="button"><span>📦</span><small>Orders</small></button>
+      <button id="mob-nav-account" type="button"><span>👤</span><small>Account</small></button>
+    </nav>
+
+    <!-- AI Smart Shopping Assistant -->
+    <button type="button" class="ai-fab" id="ai-fab-btn" aria-label="Open SHOPNEX AI Shopping Assistant">
+      <span class="ai-fab-spark">✨</span>
+      <span>Ask AI</span>
+    </button>
+    <section class="ai-chat-drawer" id="ai-chat-drawer" hidden aria-label="SHOPNEX AI Shopping Assistant">
+      <div class="ai-chat-head">
+        <div>
+          <strong>✨ SHOPNEX AI Assistant</strong>
+          <small>Hinglish &amp; English me kuch bhi poochein</small>
+        </div>
+        <button type="button" class="close-button" id="ai-chat-close" aria-label="Close AI Assistant">×</button>
+      </div>
+      <div class="ai-chat-msgs" id="ai-chat-msgs"></div>
+      <div class="ai-quick-prompts" id="ai-quick-prompts">
+        <button type="button" data-ai-q="₹5,000 ke andar best smartwatch dikhao">⌚ Under ₹5k Watch</button>
+        <button type="button" data-ai-q="Best headphones under ₹4,000">🎧 Headphones &lt; ₹4k</button>
+        <button type="button" data-ai-q="Top discount deals aaj ke">⚡ Top Deals</button>
+        <button type="button" data-ai-q="Return ya replacement kaise kare?">🔄 Return Help</button>
+      </div>
+      <form class="ai-chat-form" id="ai-chat-form">
+        <input id="ai-chat-input" maxlength="300" placeholder="e.g. ₹5,000 ke andar best smartwatch dikhao..." autocomplete="off" />
+        <button type="submit" aria-label="Send">→</button>
+      </form>
+    </section>
+
+    <div id="overlay-root"></div>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <script type="module" src="/app.js?v=20261219-live"></script>
+  </body>
+</html>

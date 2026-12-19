@@ -1,0 +1,39 @@
+services:
+  - type: web
+    name: shopnex
+    runtime: node
+    plan: free
+    buildCommand: node --check server.js
+    startCommand: node server.js
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: 22.14.0
+      - key: NODE_ENV
+        value: production
+      # Optional: Set these in Render Dashboard for persistent configuration across Free-tier restarts:
+      - key: MERCHANT_UPI_ID
+        sync: false
+      - key: SHIPPING_FEE
+        value: "0"
+      - key: FREE_SHIPPING_MIN
+        value: "499"
+      - key: EMAIL_PROVIDER
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: EMAIL_API_KEY
+        sync: false
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+    # NOTE for Production Database Persistence:
+    # Free plan resets local filesystem on restart/redeploy.
+    # Upgrade to plan: starter and attach a Persistent Disk at /var/data with DATA_DIR=/var/data:
+    # disk:
+    #   name: shopnex-data
+    #   mountPath: /var/data
+    #   sizeGB: 1
