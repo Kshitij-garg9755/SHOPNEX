@@ -269,7 +269,27 @@ async function renderOverview(content) {
   const staffCount = (d.usersByRole.seller || 0) + (d.usersByRole.manager || 0) + (d.usersByRole.delivery || 0) + (d.usersByRole.admin || 0);
   const maxCatCount = Math.max(1, ...d.categories.map(c => c.products));
 
+  const cs = d.cloudSync || {};
+  const isLocalHost = ['localhost', '127.0.0.1'].includes(location.hostname) || /^192\.168\.|^10\.|^172\./.test(location.hostname);
+  const dbBanner = cs.enabled
+    ? `<div class="card" style="margin-bottom:14px;border-left:4px solid #15803d"><div class="card-body" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+        <div>
+          <strong style="font-size:13px;color:#15803d">✓ Cloud Database Auto-Sync Active (${esc(cs.repo)})</strong>
+          <div style="font-size:11px;color:var(--muted)">Users, orders &amp; products automatically save &amp; restore across server restarts.${cs.lastSyncAt ? ` Last synced: ${formatDate(cs.lastSyncAt)}` : ''}${cs.lastSyncError ? ` · <span style="color:var(--red)">Warning: ${esc(cs.lastSyncError)}</span>` : ''}</div>
+        </div>
+        <button class="btn btn-outline btn-sm" id="ov-sync-now">☁ Backup Now</button>
+      </div></div>`
+    : (cs.hasPersistentDisk
+      ? `<div class="card" style="margin-bottom:14px;border-left:4px solid #15803d"><div class="card-body"><strong style="font-size:13px;color:#15803d">✓ Persistent Disk Storage Active</strong><div style="font-size:11px;color:var(--muted)">SQLite database is mounted on persistent storage.</div></div></div>`
+      : (!isLocalHost
+        ? `<div class="card" style="margin-bottom:14px;border-left:4px solid #d97706"><div class="card-body">
+            <strong style="font-size:13px;color:#b45309">⚠️ Temporary Storage Warning (Render Free Tier)</strong>
+            <div style="font-size:11.5px;color:var(--muted);margin-top:3px">Server sleep ya redeploy par naye accounts aur orders reset ho sakte hain. Isko 100% permanent (FREE) karne ke liye Render Env Vars me <code>CLOUD_SYNC_GITHUB_REPO</code> (private repo) aur <code>CLOUD_SYNC_GITHUB_TOKEN</code> add karein (ya Persistent Disk lagayein).</div>
+          </div></div>`
+        : ''));
+
   content.innerHTML = `
+    ${dbBanner}
     <div class="kpi-grid">
       <div class="kpi-card">
         <small>TOTAL REVENUE (NON-CANCELLED)</small>
@@ -341,6 +361,20 @@ async function renderOverview(content) {
   $('#ov-go-prod')?.addEventListener('click', () => { state.tab = 'products'; renderShell(); });
   $('#ov-go-orders')?.addEventListener('click', () => { state.tab = 'orders'; renderShell(); });
   $('#ov-go-support')?.addEventListener('click', (e) => { e.preventDefault(); state.tab = 'support'; renderShell(); });
+  $('#ov-sync-now')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = 'Syncing...';
+    try {
+      await api('/api/admin/cloud-sync', { method: 'POST' });
+      showToast('Database backed up to Cloud!');
+      renderOverview(content);
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = '☁ Backup Now';
+      showToast(err.message);
+    }
+  });
 }
 
 async function renderProductsTab(content) {

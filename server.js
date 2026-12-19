@@ -1,7 +1,7 @@
 import http from 'node:http';
 import tls from 'node:tls';
 import { networkInterfaces } from 'node:os';
-import { createReadStream, existsSync, mkdirSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
@@ -19,8 +19,161 @@ try {
   mkdirSync(DATA, { recursive: true });
 }
 const DB_PATH = join(DATA, 'shopnex.db');
+const digest = (value) => createHash('sha256').update(value).digest('hex');
+
+const parseGithubRepo = (raw = '') => {
+  const cleaned = String(raw).trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/^\/+|\/+$/g, '');
+  return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(cleaned) ? cleaned : '';
+};
+const CLOUD_REPO = parseGithubRepo(process.env.CLOUD_SYNC_GITHUB_REPO || '');
+const CLOUD_TOKEN = (process.env.CLOUD_SYNC_GITHUB_TOKEN || '').trim();
+const CLOUD_PATH = (process.env.CLOUD_SYNC_GITHUB_PATH || 'shopnex.db').trim().replace(/^\/+/, '') || 'shopnex.db';
+const CLOUD_API_BASE = (process.env.CLOUD_SYNC_GITHUB_API_BASE || 'https://api.github.com').trim().replace(/\/+$/, '');
+const cloudSyncEnabled = () => Boolean(CLOUD_REPO && CLOUD_TOKEN);
+
+let cachedCloudSha = '';
+let lastUploadedHash = '';
+let lastSyncAt = '';
+let lastSyncError = '';
+let cloudRestored = false;
+let dbDirty = false;
+let syncTimer = null;
+let syncQueue = Promise.resolve();
+
+function ghHeaders(accept = 'application/vnd.github+json') {
+  return {
+    Authorization: `Bearer ${CLOUD_TOKEN}`,
+    Accept: accept,
+    'User-Agent': 'SHOPNEX-CloudSync/1.0',
+    'X-GitHub-Api-Version': '2022-11-28',
+  };
+}
+
+async function fetchCloudSha() {
+  const url = `${CLOUD_API_BASE}/repos/${CLOUD_REPO}/contents/${CLOUD_PATH}`;
+  const res = await fetch(url, { headers: ghHeaders('application/vnd.github+json'), signal: AbortSignal.timeout(12000) });
+  if (res.status === 404) return '';
+  if (!res.ok) throw new Error(`GitHub metadata error (${res.status})`);
+  const meta = await res.json();
+  return typeof meta?.sha === 'string' ? meta.sha : '';
+}
+
+async function restoreDbFromCloud() {
+  if (!cloudSyncEnabled() || existsSync(DB_PATH)) return false;
+  try {
+    const url = `${CLOUD_API_BASE}/repos/${CLOUD_REPO}/contents/${CLOUD_PATH}`;
+    const res = await fetch(url, { headers: ghHeaders('application/vnd.github.raw+json'), signal: AbortSignal.timeout(15000) });
+    if (res.status === 404) {
+      console.log('Cloud Sync: No remote backup yet — initializing fresh database.');
+      return false;
+    }
+    if (!res.ok) throw new Error(`GitHub restore HTTP ${res.status}`);
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.subarray(0, 15).toString('utf8') !== 'SQLite format 3') {
+      throw new Error('Remote backup is not a valid SQLite file.');
+    }
+    writeFileSync(DB_PATH, buf);
+    lastUploadedHash = digest(buf);
+    cachedCloudSha = await fetchCloudSha().catch(() => '');
+    lastSyncAt = new Date().toISOString();
+    lastSyncError = '';
+    console.log(`Cloud Sync: Restored database (${buf.length} bytes) from ${CLOUD_REPO}/${CLOUD_PATH}`);
+    return true;
+  } catch (err) {
+    lastSyncError = err.message;
+    console.warn(`Cloud Sync restore warning: ${err.message}`);
+    return false;
+  }
+}
+
+cloudRestored = await restoreDbFromCloud();
 const db = new DatabaseSync(DB_PATH);
 db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
+
+function getCloudSyncStatus() {
+  return {
+    enabled: cloudSyncEnabled(),
+    repo: CLOUD_REPO || '',
+    path: CLOUD_PATH,
+    restored: cloudRestored,
+    hasPersistentDisk: Boolean(process.env.DATA_DIR),
+    lastSyncAt: lastSyncAt || '',
+    lastSyncError: lastSyncError || '',
+  };
+}
+
+async function uploadCloudSnapshot(buf, sha) {
+  const url = `${CLOUD_API_BASE}/repos/${CLOUD_REPO}/contents/${CLOUD_PATH}`;
+  return fetch(url, {
+    method: 'PUT',
+    headers: { ...ghHeaders('application/vnd.github+json'), 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(20000),
+    body: JSON.stringify({
+      message: `chore: auto-sync SHOPNEX DB (${new Date().toISOString()})`,
+      content: buf.toString('base64'),
+      ...(sha ? { sha } : {}),
+    }),
+  });
+}
+
+function pushDbToCloudNow() {
+  if (!cloudSyncEnabled()) return Promise.resolve({ ok: false, skipped: true });
+  syncQueue = syncQueue.then(async () => {
+    const snap = join(DATA, `.sync-snap-${process.pid}.db`);
+    let buf;
+    try {
+      try { unlinkSync(snap); } catch {}
+      db.exec(`VACUUM INTO '${snap.replace(/'/g, "''")}'`);
+      buf = readFileSync(snap);
+    } finally {
+      try { unlinkSync(snap); } catch {}
+    }
+    const hash = digest(buf);
+    if (hash === lastUploadedHash && cachedCloudSha) {
+      dbDirty = false;
+      return { ok: true, unchanged: true };
+    }
+    if (!cachedCloudSha) cachedCloudSha = await fetchCloudSha();
+    let res = await uploadCloudSnapshot(buf, cachedCloudSha);
+    if (res.status === 409 || res.status === 422) {
+      cachedCloudSha = await fetchCloudSha();
+      res = await uploadCloudSnapshot(buf, cachedCloudSha);
+    }
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`GitHub upload failed (${res.status}): ${errText.slice(0, 160)}`);
+    }
+    const data = await res.json().catch(() => ({}));
+    cachedCloudSha = data?.content?.sha || cachedCloudSha;
+    lastUploadedHash = hash;
+    lastSyncAt = new Date().toISOString();
+    lastSyncError = '';
+    dbDirty = false;
+    return { ok: true, bytes: buf.length, lastSyncAt };
+  }).catch((err) => {
+    lastSyncError = err.message;
+    console.warn(`Cloud Sync upload warning: ${err.message}`);
+    return { ok: false, error: err.message };
+  });
+  return syncQueue;
+}
+
+function scheduleDbSync(delayMs = 1500) {
+  if (!cloudSyncEnabled()) return;
+  dbDirty = true;
+  if (syncTimer) clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => {
+    syncTimer = null;
+    pushDbToCloudNow();
+  }, delayMs);
+  syncTimer.unref?.();
+}
+
+async function flushDbSync() {
+  if (!cloudSyncEnabled()) return;
+  if (syncTimer) { clearTimeout(syncTimer); syncTimer = null; }
+  if (dbDirty || !lastUploadedHash) await pushDbToCloudNow();
+}
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS users (
@@ -172,7 +325,6 @@ if (!usersSchemaSql.includes("'delivery'")) {
   db.exec('PRAGMA foreign_keys = ON;');
 }
 
-const digest = (value) => createHash('sha256').update(value).digest('hex');
 const passwordHash = (password, salt = randomBytes(16).toString('hex')) => `${salt}:${scryptSync(password, salt, 64).toString('hex')}`;
 function checkPassword(password, encoded) {
   const [salt, original] = encoded.split(':');
@@ -1379,6 +1531,12 @@ async function api(req, res, url) {
       }
     }
 
+    if (path === '/api/admin/cloud-sync' && method === 'POST') {
+      if (!cloudSyncEnabled()) return fail(res, 400, 'Set CLOUD_SYNC_GITHUB_REPO and CLOUD_SYNC_GITHUB_TOKEN environment variables first.');
+      const out = await pushDbToCloudNow();
+      return out.ok ? sendJson(res, 200, { ok: true, cloudSync: getCloudSyncStatus(), result: out }) : fail(res, 502, out.error || 'Cloud backup failed.');
+    }
+
     if (path === '/api/admin/overview' && method === 'GET') {
       const revenueRow = db.prepare("SELECT COUNT(*) AS count, COALESCE(SUM(total),0) AS sales FROM orders WHERE status!='CANCELLED'").get();
       const statusRows = db.prepare('SELECT status, COUNT(*) AS count FROM orders GROUP BY status').all();
@@ -1398,6 +1556,7 @@ async function api(req, res, url) {
         lowStockList,
         recentOrders,
         openTickets: Number(openTickets),
+        cloudSync: getCloudSyncStatus(),
       });
     }
 
@@ -2286,7 +2445,13 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'HEAD') { res.writeHead(200); return res.end(); }
       return sendJson(res, 200, { ok: true, status: 'up', uptime: Math.round(process.uptime()) });
     }
-    if (url.pathname.startsWith('/api/')) return await api(req, res, url);
+    if (url.pathname.startsWith('/api/')) {
+      await api(req, res, url);
+      if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && res.statusCode < 400 && url.pathname !== '/api/admin/cloud-sync') {
+        scheduleDbSync(1000);
+      }
+      return;
+    }
     if (!['GET', 'HEAD'].includes(req.method)) return fail(res, 405, 'Method not allowed.');
     let requested;
     try {
@@ -2328,6 +2493,10 @@ const host = process.env.HOST || '0.0.0.0';
 server.listen(port, host, () => {
   console.log(`SHOPNEX running at http://localhost:${port}`);
   console.log(`SQLite DB path: ${DB_PATH}`);
+  if (cloudSyncEnabled()) {
+    console.log(`Cloud Sync enabled: ${CLOUD_REPO}/${CLOUD_PATH} (${cloudRestored ? 'restored on boot' : 'initial sync queued'})`);
+    if (!cloudRestored) scheduleDbSync(500);
+  }
   if (host === '0.0.0.0') {
     const nets = networkInterfaces();
     for (const list of Object.values(nets)) {
@@ -2340,15 +2509,20 @@ server.listen(port, host, () => {
   }
 });
 
-const shutdown = () => {
+let shuttingDown = false;
+const shutdown = async () => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  const forceExit = setTimeout(() => {
+    try { db.close(); } catch {}
+    process.exit(0);
+  }, 8000);
+  forceExit.unref();
+  try { await flushDbSync(); } catch (err) { console.warn('Shutdown cloud sync warning:', err.message); }
   server.close(() => {
     try { db.close(); } catch {}
     process.exit(0);
   });
-  setTimeout(() => {
-    try { db.close(); } catch {}
-    process.exit(0);
-  }, 3000).unref();
 };
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);

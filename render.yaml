@@ -11,7 +11,13 @@ services:
         value: 22.14.0
       - key: NODE_ENV
         value: production
-      # Optional: Set these in Render Dashboard for persistent configuration across Free-tier restarts:
+      # IMPORTANT for FREE Tier Data Persistence (keeps users/orders/products forever on Render Free!):
+      # Create a PRIVATE GitHub repo (e.g. yourname/shopnex-db-backup) & Fine-Grained Token (Contents: Read & Write)
+      - key: CLOUD_SYNC_GITHUB_REPO
+        sync: false
+      - key: CLOUD_SYNC_GITHUB_TOKEN
+        sync: false
+      # Optional: Set these in Render Dashboard for Email OTP, UPI & initial Admin:
       - key: MERCHANT_UPI_ID
         sync: false
       - key: SHIPPING_FEE
