@@ -713,8 +713,14 @@ async function sendOtpEmail({ to, code = '', recipientName = 'Customer', purpose
     const raw = await res.text().catch(() => '');
     let data = null;
     try { data = JSON.parse(raw); } catch {}
-    if (!res.ok || (data && data.ok === false)) {
-      throw new Error(`Gmail Apps Script error (${res.status}): ${data?.error || 'Check Web App deployment ("Who has access: Anyone").'}`);
+    if (!res.ok || !data || data.ok !== true) {
+      let detail = data?.error || '';
+      if (!detail) {
+        if (/ServiceLogin|accounts\.google\.com/i.test(raw)) detail = 'Apps Script is not public — set "Who has access: Anyone" and deploy a New version.';
+        else if (/Authorization|permission/i.test(raw)) detail = 'GmailApp permission required — click Run once inside Apps Script editor, allow permission, and deploy New version.';
+        else detail = raw.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140) || 'Check Web App URL and deployment.';
+      }
+      throw new Error(`Gmail Apps Script error (${res.status}): ${detail}`);
     }
     return;
   }

@@ -1104,10 +1104,15 @@ async function renderEmailSettingsTab(content) {
             <li><strong>Live on Render Free?</strong> Render Free blocks SMTP ports (465/587), so Gmail App Password times out! Use <strong>Gmail via Apps Script (HTTPS)</strong> or <strong>Brevo API</strong>.</li>
             <li><strong>2-Min Gmail Apps Script Setup:</strong> Open <code>script.google.com</code> → New Project → paste this code → <strong>Deploy → New deployment → Web app (Who has access: Anyone)</strong> → paste URL on left:</li>
           </ol>
-          <pre style="margin:0 0 14px;padding:10px;border-radius:8px;background:#0f172a;color:#e2e8f0;font-size:10.5px;overflow:auto;line-height:1.45">function doPost(e) {
-  var d = JSON.parse(e.postData.contents);
-  GmailApp.sendEmail(d.to, d.subject, d.text, { htmlBody: d.html });
-  return ContentService.createTextOutput(JSON.stringify({ ok: true })).setMimeType(ContentService.MimeType.JSON);
+          <pre style="margin:0 0 14px;padding:10px;border-radius:8px;background:#0f172a;color:#e2e8f0;font-size:10.5px;overflow:auto;line-height:1.45">function allowGmail() { GmailApp.getAliases(); }
+function doPost(e) {
+  try {
+    var d = JSON.parse(e.postData.contents);
+    GmailApp.sendEmail(d.to, d.subject, d.text, { htmlBody: d.html });
+    return ContentService.createTextOutput(JSON.stringify({ ok: true })).setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: err.message })).setMimeType(ContentService.MimeType.JSON);
+  }
 }</pre>
           <form class="form-stack" id="gmail-test-form" style="padding-top:12px;border-top:1px solid var(--line)">
             <div class="field">
