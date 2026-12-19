@@ -1106,7 +1106,7 @@ async function renderEmailSettingsTab(content) {
           </ol>
           <pre style="margin:0 0 14px;padding:10px;border-radius:8px;background:#0f172a;color:#e2e8f0;font-size:10.5px;overflow:auto;line-height:1.45">function doPost(e) {
   var d = JSON.parse(e.postData.contents);
-  MailApp.sendEmail({ to: d.to, subject: d.subject, body: d.text, htmlBody: d.html, name: d.fromName || 'SHOPNEX' });
+  GmailApp.sendEmail(d.to, d.subject, d.text, { htmlBody: d.html });
   return ContentService.createTextOutput(JSON.stringify({ ok: true })).setMimeType(ContentService.MimeType.JSON);
 }</pre>
           <form class="form-stack" id="gmail-test-form" style="padding-top:12px;border-top:1px solid var(--line)">

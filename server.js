@@ -652,42 +652,42 @@ function buildOtpMailContent(cleanFrom, cleanName, code, { purpose = 'login', or
   if (purpose === 'delivery') {
     const cleanItems = String(itemSummary || '').replace(/[<>&\r\n]/g, '').slice(0, 80);
     const itemLine = cleanItems ? ` for ${cleanItems}` : '';
-    const subject = `${cleanFrom} handover code: ${code}`;
+    const subject = `${cleanFrom} delivery verification (#${orderId})`;
     const textPart = [
       `Hi ${cleanName},`,
       '',
-      `Your ${cleanFrom} handover confirmation code (${orderId})${itemLine} is ${code}.`,
-      'Please share this code only after receiving your item. It is valid for the next 10 minutes.',
+      `Your ${cleanFrom} delivery partner is nearby for order #${orderId}${itemLine}.`,
+      `Please share verification number ${code} at handover (valid for 10 minutes).`,
       '',
-      'Thank you,',
-      `${cleanFrom}`,
+      `Regards,`,
+      `${cleanFrom} Support`,
     ].join('\r\n');
     const htmlPart = [
       `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6;color:#222222;max-width:460px">`,
       `<p>Hi ${cleanName},</p>`,
-      `<p>Your ${cleanFrom} handover confirmation code (${orderId})${itemLine} is <strong style="font-size:18px;letter-spacing:2px;color:#111111">${code}</strong>.</p>`,
-      `<p>Please share this code only after receiving your item. It is valid for the next 10 minutes.</p>`,
-      `<p>Thank you,<br/>${cleanFrom}</p>`,
+      `<p>Your ${cleanFrom} order (#${orderId})${itemLine} is ready for handover. Your confirmation number is <strong>${code}</strong>.</p>`,
+      `<p>Please share this only after receiving your package. Valid for 10 minutes.</p>`,
+      `<p>Regards,<br/>${cleanFrom} Support</p>`,
       `</div>`,
     ].join('');
     return { subject, textPart, htmlPart };
   }
-  const subject = `${cleanFrom} sign-in code: ${code}`;
+  const subject = `${cleanFrom} account verification`;
   const textPart = [
     `Hi ${cleanName},`,
     '',
-    `Your ${cleanFrom} login code is ${code}.`,
-    'It is valid for the next 5 minutes.',
+    `Use ${code} to complete your ${cleanFrom} sign-in.`,
+    'This verification expires in 5 minutes.',
     '',
-    'Thank you,',
-    `${cleanFrom}`,
+    'Regards,',
+    `${cleanFrom} Support`,
   ].join('\r\n');
   const htmlPart = [
     `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6;color:#222222;max-width:460px">`,
     `<p>Hi ${cleanName},</p>`,
-    `<p>Your ${cleanFrom} login code is <strong style="font-size:18px;letter-spacing:2px;color:#111111">${code}</strong>.</p>`,
-    `<p>This code is valid for the next 5 minutes. If you did not request this login, you can ignore this email.</p>`,
-    `<p>Thank you,<br/>${cleanFrom}</p>`,
+    `<p>Use <strong>${code}</strong> to complete your ${cleanFrom} sign-in. It expires in 5 minutes.</p>`,
+    `<p>If you did not request this, you can safely ignore this message.</p>`,
+    `<p>Regards,<br/>${cleanFrom} Support</p>`,
     `</div>`,
   ].join('');
   return { subject, textPart, htmlPart };
