@@ -273,6 +273,7 @@ addColumnIfMissing('products', 'flipkart_url', "TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('products', 'delivery_charge', 'REAL');
 addColumnIfMissing('products', 'approval_status', "TEXT NOT NULL DEFAULT 'APPROVED'");
 addColumnIfMissing('products', 'review_note', "TEXT NOT NULL DEFAULT ''");
+addColumnIfMissing('products', 'images_json', "TEXT NOT NULL DEFAULT '[]'");
 addColumnIfMissing('orders', 'discount', 'REAL NOT NULL DEFAULT 0');
 addColumnIfMissing('orders', 'coupon_code', "TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('orders', 'external_ref', "TEXT NOT NULL DEFAULT ''");
@@ -879,7 +880,7 @@ async function readBody(req) {
   const chunks = []; let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 1_000_000) throw Object.assign(new Error('Request is too large'), { status: 413 });
+    if (size > 3_000_000) throw Object.assign(new Error('Request is too large'), { status: 413 });
     chunks.push(chunk);
   }
   if (!size) return {};
@@ -892,22 +893,61 @@ const safeParseArray = (value, fallback = []) => {
 };
 const inferModel3d = (category = '', title = '') => {
   const t = `${category} ${title}`.toLowerCase();
-  if (t.includes('headphone') || t.includes('ear') || t.includes('audio')) return 'headphones';
-  if (t.includes('sneaker') || t.includes('shoe') || t.includes('fashion')) return 'sneaker';
-  if (t.includes('watch') || t.includes('chrono')) return 'watch';
-  if (t.includes('band') || t.includes('fitness')) return 'band';
-  if (t.includes('phone') || t.includes('mobile')) return 'phone';
-  if (t.includes('laptop') || (t.includes('book') && t.includes('pro'))) return 'laptop';
-  if (t.includes('camera')) return 'camera';
-  if (t.includes('speaker')) return 'speaker';
-  if (t.includes('backpack') || t.includes('bag')) return 'backpack';
-  if (t.includes('lamp') || t.includes('light')) return 'lamp';
-  if (t.includes('skin') || t.includes('beauty') || t.includes('glow')) return 'skincare';
+  if (t.includes('hoodie') || t.includes('jacket') || t.includes('sweatshirt') || t.includes('pullover') || t.includes('coat')) return 'hoodie';
+  if (t.includes('t-shirt') || t.includes('tshirt') || t.includes('tee ') || t.includes('shirt') || t.includes('topwear') || t.includes('polo')) return 'tshirt';
+  if (t.includes('jeans') || t.includes('denim') || t.includes('trouser') || t.includes('pant') || t.includes('jogger') || t.includes('chino')) return 'jeans';
+  if (t.includes('dress') || t.includes('kurti') || t.includes('saree') || t.includes('gown') || t.includes('lehenga') || t.includes('skirt')) return 'dress';
+  if (t.includes('sunglass') || t.includes('eyewear') || t.includes('goggle') || t.includes('shades') || t.includes('glasses')) return 'sunglasses';
+  if (t.includes('cap') || t.includes('hat') || t.includes('beanie')) return 'cap';
+  if (t.includes('handbag') || t.includes('tote') || t.includes('purse') || t.includes('sling') || t.includes('clutch')) return 'handbag';
+  if (t.includes('earbud') || t.includes('tws') || t.includes('airpod') || t.includes('pods')) return 'earbuds';
+  if (t.includes('headphone') || t.includes('headset') || t.includes('audio')) return 'headphones';
+  if (t.includes('sneaker') || t.includes('shoe') || t.includes('running') || t.includes('boot') || t.includes('sandal')) return 'sneaker';
+  if (t.includes('watch') || t.includes('chrono') || t.includes('smartwatch')) return 'watch';
+  if (t.includes('band') || t.includes('fitness') || t.includes('tracker')) return 'band';
+  if (t.includes('tablet') || t.includes('ipad') || t.includes('tab ')) return 'tablet';
+  if (t.includes('smart tv') || t.includes('television') || t.includes('monitor') || t.includes('oled tv') || /\btv\b/.test(t)) return 'tv';
+  if (t.includes('phone') || t.includes('mobile') || t.includes('iphone') || t.includes('galaxy')) return 'phone';
+  if (t.includes('laptop') || t.includes('macbook') || t.includes('ultrabook') || t.includes('notebook pc')) return 'laptop';
+  if (t.includes('camera') || t.includes('dslr') || t.includes('lens')) return 'camera';
+  if (t.includes('speaker') || t.includes('soundbar') || t.includes('woofer')) return 'speaker';
+  if (t.includes('backpack') || t.includes('rucksack') || t.includes('bag')) return 'backpack';
+  if (t.includes('lamp') || t.includes('light') || t.includes('bulb')) return 'lamp';
+  if (t.includes('perfume') || t.includes('fragrance') || t.includes('cologne') || t.includes('deo')) return 'perfume';
+  if (t.includes('bottle') || t.includes('flask') || t.includes('thermos') || t.includes('sipper')) return 'bottle';
+  if (t.includes('chair') || t.includes('sofa') || t.includes('stool')) return 'chair';
+  if (t.includes('book') || t.includes('novel') || t.includes('diary')) return 'book';
+  if (t.includes('skin') || t.includes('beauty') || t.includes('serum') || t.includes('cream') || t.includes('glow')) return 'skincare';
+  if (t.includes('fashion') || t.includes('cloth') || t.includes('apparel')) return 'tshirt';
   return 'box';
+};
+function validProductImage(value) {
+  const s = typeof value === 'string' ? value.trim() : '';
+  if (!s) return false;
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]{10,450000}$/i.test(s)) return true;
+  try {
+    const u = new URL(s);
+    return ['http:', 'https:'].includes(u.protocol);
+  } catch {
+    return false;
+  }
+}
+const cleanImageStr = (v) => (typeof v === 'string' ? v.trim().slice(0, 450000) : '');
+const normalizeProductImages = (body) => {
+  const list = [];
+  const push = (val) => {
+    const s = cleanImageStr(val);
+    if (s && !list.includes(s) && list.length < 5) list.push(s);
+  };
+  push(body.image);
+  if (Array.isArray(body.images)) body.images.forEach(push);
+  [body.image2, body.image3, body.image4, body.image5].forEach(push);
+  return list;
 };
 const productFields = (body) => {
   const rawDc = body.deliveryCharge !== undefined ? body.deliveryCharge : body.delivery_charge;
   const delivery_charge = (rawDc === '' || rawDc === null || rawDc === undefined) ? null : Number(rawDc);
+  const images = normalizeProductImages(body);
   return {
     title: text(body.title, 120),
     brand: text(body.brand, 60) || 'SHOPNEX',
@@ -916,7 +956,8 @@ const productFields = (body) => {
     mrp: Number(body.mrp),
     category: text(body.category, 60),
     stock: Math.floor(Number(body.stock)),
-    image: text(body.image, 700),
+    image: images[0] || cleanImageStr(body.image),
+    images,
     badge: text(body.badge, 30),
     model3d: text(body.model3d, 30) || inferModel3d(body.category, body.title),
     assured: body.assured === false ? 0 : 1,
@@ -929,27 +970,36 @@ function validHttpUrl(value) {
   try { const u = new URL(value); return ['http:', 'https:'].includes(u.protocol); } catch { return false; }
 }
 function validProduct(p) {
-  let imageUrl;
-  try { imageUrl = new URL(p.image); } catch { imageUrl = null; }
-  return p.title && p.category && p.description && imageUrl && ['http:', 'https:'].includes(imageUrl.protocol) && validHttpUrl(p.flipkart_url) && Number.isFinite(p.price) && p.price >= 0 &&
+  return p.title && p.category && p.description && validProductImage(p.image) &&
+    p.images.every(validProductImage) && validHttpUrl(p.flipkart_url) &&
+    Number.isFinite(p.price) && p.price >= 0 &&
     Number.isFinite(p.mrp) && p.mrp >= p.price && Number.isInteger(p.stock) && p.stock >= 0 &&
     (p.delivery_charge === null || (Number.isFinite(p.delivery_charge) && p.delivery_charge >= 0));
 }
-const productRow = (row) => ({
-  ...row,
-  rating: Number(row.rating),
-  price: Number(row.price),
-  mrp: Number(row.mrp),
-  stock: Number(row.stock),
-  reviews: Number(row.reviews),
-  assured: Boolean(row.assured ?? 1),
-  approval_status: row.approval_status || 'APPROVED',
-  review_note: row.review_note || '',
-  delivery_charge: row.delivery_charge === null || row.delivery_charge === undefined || row.delivery_charge === '' ? null : Number(row.delivery_charge),
-  colors: safeParseArray(row.colors_json, [{ name: 'Royal Blue', hex: '#2874f0' }, { name: 'Obsidian', hex: '#1e2638' }]),
-  specs: safeParseArray(row.specs_json, []),
-  highlights: safeParseArray(row.highlights_json, []),
-});
+const productRow = (row) => {
+  const extraImages = safeParseArray(row.images_json, []).filter(x => typeof x === 'string' && x.trim());
+  const images = [];
+  if (row.image) images.push(row.image);
+  for (const img of extraImages) {
+    if (!images.includes(img) && images.length < 5) images.push(img);
+  }
+  return {
+    ...row,
+    images,
+    rating: Number(row.rating),
+    price: Number(row.price),
+    mrp: Number(row.mrp),
+    stock: Number(row.stock),
+    reviews: Number(row.reviews),
+    assured: Boolean(row.assured ?? 1),
+    approval_status: row.approval_status || 'APPROVED',
+    review_note: row.review_note || '',
+    delivery_charge: row.delivery_charge === null || row.delivery_charge === undefined || row.delivery_charge === '' ? null : Number(row.delivery_charge),
+    colors: safeParseArray(row.colors_json, [{ name: 'Royal Blue', hex: '#2874f0' }, { name: 'Obsidian', hex: '#1e2638' }]),
+    specs: safeParseArray(row.specs_json, []),
+    highlights: safeParseArray(row.highlights_json, []),
+  };
+};
 function coordsForPincode(pincode = '560001') {
   const clean = String(pincode).replace(/\D/g, '').padEnd(6, '0');
   const centers = {
@@ -1216,7 +1266,7 @@ async function api(req, res, url) {
   if (path === '/api/products' && method === 'GET') {
     const term = text(url.searchParams.get('q') || '', 90);
     const category = text(url.searchParams.get('category') || '', 60);
-    const rows = db.prepare(`SELECT id,title,brand,description,price,mrp,category,rating,reviews,stock,image,badge,model3d,colors_json,specs_json,highlights_json,assured,flipkart_url,delivery_charge,approval_status,review_note
+    const rows = db.prepare(`SELECT id,title,brand,description,price,mrp,category,rating,reviews,stock,image,images_json,badge,model3d,colors_json,specs_json,highlights_json,assured,flipkart_url,delivery_charge,approval_status,review_note
       FROM products WHERE is_active=1 AND COALESCE(approval_status,'APPROVED')='APPROVED' AND (?='' OR category=?) AND (?='' OR title LIKE ? OR description LIKE ? OR category LIKE ? OR brand LIKE ?)
       ORDER BY created_at DESC,id`).all(category, category, term, `%${term}%`, `%${term}%`, `%${term}%`, `%${term}%`);
     return sendJson(res, 200, {
@@ -1228,7 +1278,7 @@ async function api(req, res, url) {
   const singleProductMatch = path.match(/^\/api\/products\/(\d+)$/);
   if (singleProductMatch && method === 'GET') {
     const id = Number(singleProductMatch[1]);
-    const row = db.prepare(`SELECT id,title,brand,description,price,mrp,category,rating,reviews,stock,image,badge,model3d,colors_json,specs_json,highlights_json,assured,flipkart_url,delivery_charge,approval_status,review_note
+    const row = db.prepare(`SELECT id,title,brand,description,price,mrp,category,rating,reviews,stock,image,images_json,badge,model3d,colors_json,specs_json,highlights_json,assured,flipkart_url,delivery_charge,approval_status,review_note
       FROM products WHERE id=? AND is_active=1 AND COALESCE(approval_status,'APPROVED')='APPROVED'`).get(id);
     if (!row) return fail(res, 404, 'Product not found.');
     const reviews = db.prepare('SELECT id,user_name,rating,title,comment,verified_purchase,created_at FROM reviews WHERE product_id=? ORDER BY created_at DESC LIMIT 30').all(id);
@@ -2445,8 +2495,8 @@ async function api(req, res, url) {
   if (path === '/api/my-products' && method === 'GET') {
     if (!user || !['seller', 'manager', 'admin'].includes(user.role)) return fail(res, user ? 403 : 401, 'Seller or staff access is required.');
     const rows = user.role === 'seller'
-      ? db.prepare('SELECT id,title,brand,description,price,mrp,category,rating,reviews,stock,image,badge,model3d,colors_json,specs_json,highlights_json,assured,flipkart_url,delivery_charge,approval_status,review_note,is_active,seller_id FROM products WHERE seller_id=? ORDER BY created_at DESC, id DESC').all(user.id)
-      : db.prepare('SELECT id,title,brand,description,price,mrp,category,rating,reviews,stock,image,badge,model3d,colors_json,specs_json,highlights_json,assured,flipkart_url,delivery_charge,approval_status,review_note,is_active,seller_id FROM products ORDER BY created_at DESC, id DESC').all();
+      ? db.prepare('SELECT id,title,brand,description,price,mrp,category,rating,reviews,stock,image,images_json,badge,model3d,colors_json,specs_json,highlights_json,assured,flipkart_url,delivery_charge,approval_status,review_note,is_active,seller_id FROM products WHERE seller_id=? ORDER BY created_at DESC, id DESC').all(user.id)
+      : db.prepare('SELECT id,title,brand,description,price,mrp,category,rating,reviews,stock,image,images_json,badge,model3d,colors_json,specs_json,highlights_json,assured,flipkart_url,delivery_charge,approval_status,review_note,is_active,seller_id FROM products ORDER BY created_at DESC, id DESC').all();
     return sendJson(res, 200, { products: rows.map(productRow) });
   }
 
@@ -2495,8 +2545,9 @@ async function api(req, res, url) {
       const initialActive = isSellerSubmission ? 0 : 1;
       const initialApproval = isSellerSubmission ? 'PENDING' : 'APPROVED';
       const dcVal = p.delivery_charge === null ? null : Math.round(p.delivery_charge);
-      const result = db.prepare(`INSERT INTO products(seller_id,title,brand,description,price,mrp,category,stock,image,badge,model3d,assured,flipkart_url,delivery_charge,is_active,approval_status,review_note)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(owner, p.title, p.brand, p.description, p.price, p.mrp, p.category, p.stock, p.image, p.badge, p.model3d, p.assured, p.flipkart_url, dcVal, initialActive, initialApproval, '');
+      const imagesJson = JSON.stringify(p.images);
+      const result = db.prepare(`INSERT INTO products(seller_id,title,brand,description,price,mrp,category,stock,image,images_json,badge,model3d,assured,flipkart_url,delivery_charge,is_active,approval_status,review_note)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(owner, p.title, p.brand, p.description, p.price, p.mrp, p.category, p.stock, p.image, imagesJson, p.badge, p.model3d, p.assured, p.flipkart_url, dcVal, initialActive, initialApproval, '');
       return sendJson(res, 201, { id: result.lastInsertRowid, approvalStatus: initialApproval });
     }
     const id = Number(productMatch[1]); const existing = db.prepare("SELECT seller_id,is_active,COALESCE(approval_status,'APPROVED') AS approval_status,review_note FROM products WHERE id=?").get(id);
@@ -2520,8 +2571,9 @@ async function api(req, res, url) {
       nextNote = '';
     }
     const dcVal = p.delivery_charge === null ? null : Math.round(p.delivery_charge);
-    db.prepare(`UPDATE products SET seller_id=?,title=?,brand=?,description=?,price=?,mrp=?,category=?,stock=?,image=?,badge=?,model3d=?,assured=?,flipkart_url=?,delivery_charge=?,is_active=?,approval_status=?,review_note=? WHERE id=?`)
-      .run(nextSellerId, p.title, p.brand, p.description, p.price, p.mrp, p.category, p.stock, p.image, p.badge, p.model3d, p.assured, p.flipkart_url, dcVal, nextActive, nextApproval, nextNote, id);
+    const imagesJson = JSON.stringify(p.images);
+    db.prepare(`UPDATE products SET seller_id=?,title=?,brand=?,description=?,price=?,mrp=?,category=?,stock=?,image=?,images_json=?,badge=?,model3d=?,assured=?,flipkart_url=?,delivery_charge=?,is_active=?,approval_status=?,review_note=? WHERE id=?`)
+      .run(nextSellerId, p.title, p.brand, p.description, p.price, p.mrp, p.category, p.stock, p.image, imagesJson, p.badge, p.model3d, p.assured, p.flipkart_url, dcVal, nextActive, nextApproval, nextNote, id);
     return sendJson(res, 200, { ok: true, approvalStatus: nextApproval });
   }
   return fail(res, 404, 'API route not found.');

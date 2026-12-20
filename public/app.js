@@ -1,4 +1,4 @@
-import { mount3DViewer } from '/engine3d.js';
+import { mount3DViewer, MODEL_3D_GROUPS } from '/engine3d.js?v=20261220-gallery';
 import { renderQrSvg } from '/qr.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -174,6 +174,37 @@ function compressAvatarFile(file) {
     };
     reader.readAsDataURL(file);
   });
+}
+
+function compressProductPhotoFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read the selected photo.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid image file.'));
+      img.onload = () => {
+        const maxDim = 900;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/jpeg', 0.82));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function renderModel3dOptions(selected = 'box') {
+  return MODEL_3D_GROUPS.map(g => `<optgroup label="${escapeHTML(g.label)}">${g.items.map(item => `<option value="${escapeHTML(item.id)}" ${selected === item.id ? 'selected' : ''}>${escapeHTML(item.label)}</option>`).join('')}</optgroup>`).join('');
 }
 
 function renderHeaderAccount(user) {
@@ -655,7 +686,7 @@ function openWishlist() {
   $$('[data-saved-remove]').forEach(button => button.addEventListener('click', () => { state.wishlist.delete(Number(button.dataset.savedRemove)); persistWishlist(); renderProducts(); openWishlist(); }));
 }
 
-async function openProduct(id, initialMode = '3d') {
+async function openProduct(id, initialMode = 'photo') {
   const cached = state.catalog.get(id);
   if (!cached) return;
   recordRecent(id);
@@ -669,9 +700,11 @@ async function openProduct(id, initialMode = '3d') {
     state.catalog.set(id, product);
   } catch { /* fallback to cached */ }
 
+  const gallery = (Array.isArray(product.images) && product.images.length) ? product.images.slice(0, 5) : [product.image].filter(Boolean);
+  let activeImgIdx = 0;
   const off = product.mrp > 0 ? Math.round((1 - product.price / product.mrp) * 100) : 0;
   const colors = product.colors?.length ? product.colors : [{ name: 'Flipkart Blue', hex: '#2874f0' }, { name: 'Obsidian', hex: '#1e2638' }];
-  let viewMode = initialMode === 'photo' ? 'photo' : '3d';
+  let viewMode = (initialMode === '3d' || initialMode === 'ar') ? initialMode : 'photo';
   let autoRotate = true;
   let exploded = false;
   let wire = false;
@@ -689,10 +722,13 @@ async function openProduct(id, initialMode = '3d') {
         <div class="detail-media-col">
           <div class="detail-stage-box ${viewMode === 'photo' ? 'photo-mode' : viewMode === 'ar' ? 'ar-mode' : ''}" id="detail-stage-box">
             <div class="detail-mode-switch">
+              <button class="${viewMode === 'photo' ? 'active' : ''}" data-stage-mode="photo">🖼 Photos</button>
               <button class="${viewMode === '3d' ? 'active' : ''}" data-stage-mode="3d">◈ 3D View</button>
               <button class="${viewMode === 'ar' ? 'active' : ''}" data-stage-mode="ar">📷 AR Room</button>
-              <button class="${viewMode === 'photo' ? 'active' : ''}" data-stage-mode="photo">🖼 Photo</button>
             </div>
+            <span class="stage-counter-pill" id="stage-counter-pill" ${viewMode === 'photo' ? '' : 'hidden'}>1 / ${gallery.length}</span>
+            <button type="button" class="stage-arrow prev" id="stage-prev" aria-label="Previous image" ${viewMode === 'photo' && gallery.length > 1 ? '' : 'hidden'}>‹</button>
+            <button type="button" class="stage-arrow next" id="stage-next" aria-label="Next image or 3D view" ${viewMode === 'photo' ? '' : 'hidden'}>›</button>
             <div id="ar-stage-backdrop" class="ar-stage-backdrop" hidden></div>
             <div id="detail-stage-content" style="width:100%;height:100%;position:relative;z-index:2"></div>
             <div class="ar-controls-bar" id="ar-controls-bar" hidden>
@@ -714,6 +750,19 @@ async function openProduct(id, initialMode = '3d') {
                 <button id="ctrl-reset">Reset</button>
               </div>
             </div>
+          </div>
+
+          <div class="detail-thumbs" id="detail-thumbs">
+            ${gallery.map((imgUrl, idx) => `
+              <button type="button" class="detail-thumb-btn ${viewMode === 'photo' && idx === 0 ? 'active' : ''}" data-thumb-idx="${idx}" title="Photo ${idx + 1}">
+                <img src="${escapeHTML(imgUrl)}" alt="Photo ${idx + 1}" />
+              </button>`).join('')}
+            <button type="button" class="detail-thumb-btn detail-thumb-3d ${viewMode === '3d' ? 'active' : ''}" data-thumb-mode="3d" title="360° Interactive 3D View">
+              <span>◈</span><span>3D View</span>
+            </button>
+            <button type="button" class="detail-thumb-btn detail-thumb-ar ${viewMode === 'ar' ? 'active' : ''}" data-thumb-mode="ar" title="View in Your Room (AR)">
+              <span>📷</span><span>AR Room</span>
+            </button>
           </div>
 
           <div class="detail-cta-row">
@@ -859,6 +908,22 @@ async function openProduct(id, initialMode = '3d') {
     }
   }
 
+  const counterPill = $('#stage-counter-pill');
+  const prevBtn = $('#stage-prev');
+  const nextBtn = $('#stage-next');
+
+  function syncActiveControls() {
+    $$('[data-stage-mode]').forEach(b => b.classList.toggle('active', b.dataset.stageMode === viewMode));
+    $$('[data-thumb-idx]').forEach(b => b.classList.toggle('active', viewMode === 'photo' && Number(b.dataset.thumbIdx) === activeImgIdx));
+    $$('[data-thumb-mode]').forEach(b => b.classList.toggle('active', b.dataset.thumbMode === viewMode));
+    if (counterPill) {
+      counterPill.hidden = viewMode !== 'photo';
+      counterPill.textContent = `${activeImgIdx + 1} / ${gallery.length}`;
+    }
+    if (prevBtn) prevBtn.hidden = viewMode === 'photo' ? gallery.length <= 1 : viewMode !== '3d';
+    if (nextBtn) nextBtn.hidden = viewMode !== 'photo';
+  }
+
   function renderStage() {
     if (modalViewer) { modalViewer.destroy(); modalViewer = null; }
     if (viewMode !== 'ar') {
@@ -870,6 +935,7 @@ async function openProduct(id, initialMode = '3d') {
     stageBox.classList.toggle('photo-mode', viewMode === 'photo');
     stageBox.classList.toggle('ar-mode', viewMode === 'ar');
     toolbar.hidden = viewMode === 'photo';
+    syncActiveControls();
     if (viewMode === '3d' || viewMode === 'ar') {
       modalViewer = mount3DViewer(stageContent, {
         modelType: product.model3d || 'box',
@@ -882,16 +948,42 @@ async function openProduct(id, initialMode = '3d') {
       modalViewer.setWireframe(wire);
       if (viewMode === 'ar') startArView();
     } else {
-      stageContent.innerHTML = `<img src="${escapeHTML(product.image)}" alt="${escapeHTML(product.title)}" />`;
+      const currentImg = gallery[activeImgIdx] || product.image;
+      stageContent.innerHTML = `<img src="${escapeHTML(currentImg)}" alt="${escapeHTML(product.title)} (${activeImgIdx + 1})" />`;
     }
   }
   renderStage();
 
   $$('[data-stage-mode]').forEach(btn => btn.addEventListener('click', () => {
     viewMode = btn.dataset.stageMode;
-    $$('[data-stage-mode]').forEach(b => b.classList.toggle('active', b === btn));
     renderStage();
   }));
+  $$('[data-thumb-idx]').forEach(btn => btn.addEventListener('click', () => {
+    activeImgIdx = Number(btn.dataset.thumbIdx);
+    viewMode = 'photo';
+    renderStage();
+  }));
+  $$('[data-thumb-mode]').forEach(btn => btn.addEventListener('click', () => {
+    viewMode = btn.dataset.thumbMode;
+    renderStage();
+  }));
+  prevBtn?.addEventListener('click', () => {
+    if (viewMode === '3d') {
+      viewMode = 'photo';
+      activeImgIdx = gallery.length - 1;
+    } else {
+      activeImgIdx = activeImgIdx > 0 ? activeImgIdx - 1 : gallery.length - 1;
+    }
+    renderStage();
+  });
+  nextBtn?.addEventListener('click', () => {
+    if (activeImgIdx < gallery.length - 1) {
+      activeImgIdx += 1;
+    } else {
+      viewMode = '3d';
+    }
+    renderStage();
+  });
 
   $('#ar-scale-range')?.addEventListener('input', (e) => modalViewer?.setZoom(Number(e.target.value)));
   $('#ar-room-toggle')?.addEventListener('click', () => {
@@ -2780,12 +2872,32 @@ async function openDashboard(tab = 'overview') {
 function openProductForm(product = null) {
   const editing = Boolean(product);
   const isSellerUser = state.user?.role === 'seller';
-  const models = ['headphones', 'phone', 'laptop', 'watch', 'band', 'sneaker', 'speaker', 'camera', 'backpack', 'lamp', 'skincare', 'box'];
-  showOverlay(`<section class="modal" role="dialog" aria-modal="true" aria-label="${editing ? 'Edit' : 'Add'} product"><div class="modal-head"><div><div class="modal-kicker">3D CATALOG STUDIO</div><h2>${editing ? 'Edit Product' : 'Add New 3D Product'}</h2></div><button class="close-button" aria-label="Close">×</button></div><div class="modal-body">${isSellerUser ? '<div style="margin-bottom:12px;padding:9px 12px;border-radius:8px;background:#fffbeb;border:1px solid #fcd34d;font-size:11.5px;color:#92400e">⏳ <strong>Admin Verification:</strong> Product add ya edit karne par pehle Admin ko dikhega — Admin verify karke live list karega.</div>' : ''}<form class="form-stack" id="product-form"><div class="form-grid"><div class="form-field"><label for="prod-title">Product name</label><input id="prod-title" name="title" required maxlength="120" value="${escapeHTML(product?.title || '')}" /></div><div class="form-field"><label for="prod-brand">Brand</label><input id="prod-brand" name="brand" maxlength="60" value="${escapeHTML(product?.brand || 'SHOPNEX')}" /></div></div><div class="form-field"><label for="prod-description">Description</label><textarea id="prod-description" name="description" required maxlength="1200">${escapeHTML(product?.description || '')}</textarea></div><div class="form-grid"><div class="form-field"><label for="prod-category">Category</label><select id="prod-category" name="category" required>${['Mobiles & Tech','Electronics','Fashion','Beauty','Home & Living','Books & Media','Sports'].map(category => `<option ${product?.category === category ? 'selected' : ''}>${category}</option>`).join('')}</select></div><div class="form-field"><label for="prod-model3d">3D Model Geometry</label><select id="prod-model3d" name="model3d">${models.map(m => `<option value="${m}" ${product?.model3d === m ? 'selected' : ''}>${m}</option>`).join('')}</select></div></div><div class="form-grid"><div class="form-field"><label for="prod-price">Price (₹)</label><input id="prod-price" name="price" type="number" min="0" step="1" required value="${product?.price ?? ''}" /></div><div class="form-field"><label for="prod-mrp">MRP (₹)</label><input id="prod-mrp" name="mrp" type="number" min="0" step="1" required value="${product?.mrp ?? ''}" /></div></div><div class="form-grid"><div class="form-field"><label for="prod-stock">Stock</label><input id="prod-stock" name="stock" type="number" min="0" step="1" required value="${product?.stock ?? 10}" /></div><div class="form-field"><label for="prod-badge">Badge</label><input id="prod-badge" name="badge" maxlength="30" value="${escapeHTML(product?.badge || '')}" placeholder="NEW, BESTSELLER..." /></div></div><div class="form-field"><label for="prod-image">Image URL</label><input id="prod-image" name="image" type="url" required value="${escapeHTML(product?.image || '')}" placeholder="https://..." /></div><div class="form-error" id="product-error"></div><button class="button button-lime full-button" type="submit">${isSellerUser ? (editing ? 'Save & Send for Admin Review' : 'Submit for Admin Approval') : (editing ? 'Save Changes' : 'Publish 3D Product')} →</button></form></div></section>`, true);
+  const existingImgs = Array.isArray(product?.images) && product.images.length ? product.images : (product?.image ? [product.image] : []);
+  const slotVals = [0, 1, 2, 3, 4].map(i => existingImgs[i] || '');
+  showOverlay(`<section class="modal" role="dialog" aria-modal="true" aria-label="${editing ? 'Edit' : 'Add'} product"><div class="modal-head"><div><div class="modal-kicker">3D CATALOG STUDIO</div><h2>${editing ? 'Edit Product' : 'Add New 3D Product'}</h2></div><button class="close-button" aria-label="Close">×</button></div><div class="modal-body">${isSellerUser ? '<div style="margin-bottom:12px;padding:9px 12px;border-radius:8px;background:#fffbeb;border:1px solid #fcd34d;font-size:11.5px;color:#92400e">⏳ <strong>Admin Verification:</strong> Product add ya edit karne par pehle Admin ko dikhega — Admin verify karke live list karega.</div>' : ''}<form class="form-stack" id="product-form"><div class="form-grid"><div class="form-field"><label for="prod-title">Product name</label><input id="prod-title" name="title" required maxlength="120" value="${escapeHTML(product?.title || '')}" /></div><div class="form-field"><label for="prod-brand">Brand</label><input id="prod-brand" name="brand" maxlength="60" value="${escapeHTML(product?.brand || 'SHOPNEX')}" /></div></div><div class="form-field"><label for="prod-description">Description</label><textarea id="prod-description" name="description" required maxlength="1200">${escapeHTML(product?.description || '')}</textarea></div><div class="form-grid"><div class="form-field"><label for="prod-category">Category</label><select id="prod-category" name="category" required>${['Mobiles & Tech','Electronics','Fashion','Beauty','Home & Living','Books & Media','Sports'].map(category => `<option ${product?.category === category ? 'selected' : ''}>${category}</option>`).join('')}</select></div><div class="form-field"><label for="prod-model3d">3D Model Geometry (Last Slide in Product)</label><select id="prod-model3d" name="model3d">${renderModel3dOptions(product?.model3d || 'tshirt')}</select></div></div><div class="form-grid"><div class="form-field"><label for="prod-price">Price (₹)</label><input id="prod-price" name="price" type="number" min="0" step="1" required value="${product?.price ?? ''}" /></div><div class="form-field"><label for="prod-mrp">MRP (₹)</label><input id="prod-mrp" name="mrp" type="number" min="0" step="1" required value="${product?.mrp ?? ''}" /></div></div><div class="form-grid"><div class="form-field"><label for="prod-stock">Stock</label><input id="prod-stock" name="stock" type="number" min="0" step="1" required value="${product?.stock ?? 10}" /></div><div class="form-field"><label for="prod-badge">Badge</label><input id="prod-badge" name="badge" maxlength="30" value="${escapeHTML(product?.badge || '')}" placeholder="NEW, BESTSELLER..." /></div></div><div class="form-field"><label>Product Real Photos (1 Required + Up to 4 More — Paste URL or Upload Photo)</label><div class="img-slots-wrap">${slotVals.map((val, idx) => `<div class="img-slot-row"><img class="img-slot-thumb" data-slot-preview="${idx}" src="${escapeHTML(val || '/favicon.svg?v=20261219-logo3')}" alt="" /><input name="imgSlot${idx}" data-slot-input="${idx}" ${idx === 0 ? 'required' : ''} value="${escapeHTML(val)}" placeholder="${idx === 0 ? 'Photo 1 (Main Real Photo URL or Upload)...' : `Photo ${idx + 1} (Optional URL or Upload)...`}" /><input type="file" accept="image/*" hidden data-slot-file="${idx}" /><button type="button" class="img-slot-upload" data-slot-pick="${idx}">📷 Upload</button></div>`).join('')}</div></div><div class="form-error" id="product-error"></div><button class="button button-lime full-button" type="submit">${isSellerUser ? (editing ? 'Save & Send for Admin Review' : 'Submit for Admin Approval') : (editing ? 'Save Changes' : 'Publish 3D Product')} →</button></form></div></section>`, true);
+  $$('[data-slot-input]').forEach(inp => inp.addEventListener('input', () => {
+    const idx = inp.dataset.slotInput;
+    const prev = $(`[data-slot-preview="${idx}"]`);
+    if (prev) prev.src = inp.value.trim() || '/favicon.svg?v=20261219-logo3';
+  }));
+  $$('[data-slot-pick]').forEach(btn => btn.addEventListener('click', () => $(`[data-slot-file="${btn.dataset.slotPick}"]`)?.click()));
+  $$('[data-slot-file]').forEach(fileInp => fileInp.addEventListener('change', async () => {
+    const file = fileInp.files?.[0];
+    if (!file) return;
+    const idx = fileInp.dataset.slotFile;
+    try {
+      const dataUrl = await compressProductPhotoFile(file);
+      const inp = $(`[data-slot-input="${idx}"]`);
+      const prev = $(`[data-slot-preview="${idx}"]`);
+      if (inp) inp.value = dataUrl;
+      if (prev) prev.src = dataUrl;
+    } catch (err) { $('#product-error').textContent = err.message; }
+  }));
   $('#product-form').addEventListener('submit', async event => {
     event.preventDefault(); const button = $('#product-form button[type="submit"]'); button.disabled = true;
-    const body = Object.fromEntries(new FormData(event.currentTarget).entries());
-    body.price = Number(body.price); body.mrp = Number(body.mrp); body.stock = Number(body.stock);
+    const fd = Object.fromEntries(new FormData(event.currentTarget).entries());
+    const images = [0, 1, 2, 3, 4].map(i => (fd[`imgSlot${i}`] || '').trim()).filter(Boolean);
+    const body = { ...fd, images, image: images[0] || '', price: Number(fd.price), mrp: Number(fd.mrp), stock: Number(fd.stock) };
     try {
       const res = await api(editing ? `/api/products/${product.id}` : '/api/products', { method: editing ? 'PUT' : 'POST', body: JSON.stringify(body) });
       showToast(res.approvalStatus === 'PENDING' ? '⏳ Product submitted for Admin approval!' : (editing ? 'Product updated.' : 'Product is live with 3D view!')); openDashboard('products'); loadProducts();

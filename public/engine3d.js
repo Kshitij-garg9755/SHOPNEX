@@ -178,6 +178,50 @@ function buildTorus(R = 0.6, r = 0.14, major = 28, minor = 16, arc = Math.PI * 2
   return { positions: new Float32Array(positions), normals: new Float32Array(normals), indices: new Uint16Array(indices) };
 }
 
+export const MODEL_3D_GROUPS = [
+  {
+    label: 'Clothes & Fashion',
+    items: [
+      { id: 'tshirt', label: '👕 T-Shirt / Topwear' },
+      { id: 'hoodie', label: '🧥 Hoodie / Jacket' },
+      { id: 'jeans', label: '👖 Jeans / Trousers' },
+      { id: 'dress', label: '👗 Dress / Ethnic' },
+      { id: 'sneaker', label: '👟 Sneakers / Shoes' },
+      { id: 'cap', label: '🧢 Cap / Hat' },
+      { id: 'sunglasses', label: '🕶️ Sunglasses / Eyewear' },
+      { id: 'handbag', label: '👜 Handbag / Tote' },
+      { id: 'backpack', label: '🎒 Backpack / Bag' },
+    ],
+  },
+  {
+    label: 'Electronics & Tech',
+    items: [
+      { id: 'phone', label: '📱 Smartphone' },
+      { id: 'laptop', label: '💻 Laptop / Ultrabook' },
+      { id: 'tablet', label: '📲 Tablet / Pad' },
+      { id: 'tv', label: '📺 Smart TV / Monitor' },
+      { id: 'headphones', label: '🎧 Headphones' },
+      { id: 'earbuds', label: '🎵 Earbuds / TWS' },
+      { id: 'watch', label: '⌚ Smartwatch / Watch' },
+      { id: 'band', label: '🏃 Fitness Band' },
+      { id: 'speaker', label: '🔊 Smart Speaker' },
+      { id: 'camera', label: '📷 Camera / DSLR' },
+    ],
+  },
+  {
+    label: 'Home, Beauty & Lifestyle',
+    items: [
+      { id: 'skincare', label: '🧴 Skincare / Serum' },
+      { id: 'perfume', label: '✨ Perfume / Fragrance' },
+      { id: 'lamp', label: '💡 Desk Lamp / Lighting' },
+      { id: 'chair', label: '🪑 Gaming / Office Chair' },
+      { id: 'bottle', label: '🍶 Flask / Water Bottle' },
+      { id: 'book', label: '📚 Books & Study Set' },
+      { id: 'box', label: '📦 3D Showcase Cube' },
+    ],
+  },
+];
+
 // Product 3D Part Definitions (each part: { geom, pos, rot, scale, colorType, shininess, explodeVec })
 // colorType: 'primary' | 'dark' | 'metal' | 'light' | 'accent' | 'screen' | 'glow' | 'pedestal'
 function getModelParts(modelType) {
@@ -346,6 +390,163 @@ function getModelParts(modelType) {
       // Cream jar + lid
       add(buildCylinder(0.32, 0.3, 0.42, 28), [0.34, -0.56, -0.05], [0,0,0], [1,1,1], 'light', 75, [0.45, -0.2, -0.1]);
       add(buildCylinder(0.33, 0.33, 0.14, 28), [0.34, -0.28, -0.05], [0,0,0], [1,1,1], 'accent', 90, [0.45, 0.25, -0.1]);
+      break;
+    }
+    case 'tshirt': {
+      // Structured torso + chest stripe + collar + angled sleeves + bottom hem
+      add(buildBox(0.92, 1.18, 0.32), [0, -0.08, 0], [0,0,0], [1,1,1], 'primary', 28, [0, 0, 0]);
+      add(buildBox(0.94, 0.16, 0.34), [0, 0.14, 0], [0,0,0], [1,1,1], 'accent', 42, [0, 0.08, 0.28]);
+      add(buildBox(0.94, 0.08, 0.34), [0, -0.66, 0], [0,0,0], [1,1,1], 'dark', 22, [0, -0.42, 0]);
+      add(buildTorus(0.22, 0.055, 24, 10), [0, 0.52, 0], [Math.PI / 2, 0, 0], [1,1,1], 'light', 36, [0, 0.48, 0]);
+      add(buildBox(0.46, 0.28, 0.26), [-0.62, 0.28, 0], [0, 0, 0.52], [1,1,1], 'primary', 28, [-0.55, 0.25, 0]);
+      add(buildBox(0.46, 0.28, 0.26), [0.62, 0.28, 0], [0, 0, -0.52], [1,1,1], 'primary', 28, [0.55, 0.25, 0]);
+      add(buildBox(0.08, 0.29, 0.27), [-0.79, 0.18, 0], [0, 0, 0.52], [1,1,1], 'accent', 45, [-0.78, 0.22, 0]);
+      add(buildBox(0.08, 0.29, 0.27), [0.79, 0.18, 0], [0, 0, -0.52], [1,1,1], 'accent', 45, [0.78, 0.22, 0]);
+      break;
+    }
+    case 'hoodie': {
+      // Heavy fleece torso + kangaroo pocket + hood + sleeves + drawstrings
+      add(buildBox(0.96, 1.16, 0.42), [0, -0.1, 0], [0,0,0], [1,1,1], 'primary', 24, [0, 0, 0]);
+      add(buildBox(0.98, 0.12, 0.44), [0, -0.66, 0], [0,0,0], [1,1,1], 'dark', 20, [0, -0.45, 0]);
+      add(buildBox(0.58, 0.34, 0.08), [0, -0.34, 0.22], [0,0,0], [1,1,1], 'accent', 32, [0, -0.15, 0.48]);
+      // Hood arch & back shell
+      add(buildTorus(0.28, 0.11, 24, 12), [0, 0.56, -0.02], [Math.PI / 2.4, 0, 0], [1,1,1], 'dark', 26, [0, 0.55, -0.15]);
+      add(buildSphere(0.32, 20, 14), [0, 0.62, -0.18], [0,0,0], [1, 0.9, 0.85], 'primary', 24, [0, 0.7, -0.38]);
+      // Drawstrings
+      add(buildCylinder(0.018, 0.018, 0.38, 10), [-0.1, 0.3, 0.23], [0, 0, 0.04], [1,1,1], 'light', 60, [-0.12, 0.2, 0.45]);
+      add(buildCylinder(0.018, 0.018, 0.38, 10), [0.1, 0.3, 0.23], [0, 0, -0.04], [1,1,1], 'light', 60, [0.12, 0.2, 0.45]);
+      // Long sleeves & cuffs
+      for (const side of [-1, 1]) {
+        add(buildCylinder(0.15, 0.13, 0.82, 18), [side * 0.66, 0.04, 0.04], [0.08, 0, side * -0.44], [1,1,1], 'primary', 24, [side * 0.65, 0.08, 0]);
+        add(buildCylinder(0.135, 0.135, 0.1, 18), [side * 0.82, -0.3, 0.07], [0.08, 0, side * -0.44], [1,1,1], 'dark', 22, [side * 0.85, -0.15, 0]);
+      }
+      break;
+    }
+    case 'jeans': {
+      // Denim waistband + belt buckle + hip yoke + dual legs + ankle cuffs
+      add(buildBox(0.92, 0.18, 0.34), [0, 0.68, 0], [0,0,0], [1,1,1], 'dark', 26, [0, 0.52, 0]);
+      add(buildBox(0.22, 0.13, 0.37), [0, 0.68, 0], [0,0,0], [1,1,1], 'metal', 95, [0, 0.56, 0.26]);
+      add(buildBox(0.90, 0.30, 0.33), [0, 0.45, 0], [0,0,0], [1,1,1], 'primary', 30, [0, 0.28, 0]);
+      for (const side of [-1, 1]) {
+        add(buildCylinder(0.22, 0.17, 1.18, 22), [side * 0.24, -0.22, 0], [0, 0, side * -0.05], [1,1,1], 'primary', 30, [side * 0.32, -0.15, 0]);
+        add(buildCylinder(0.18, 0.18, 0.09, 22), [side * 0.27, -0.82, 0], [0, 0, side * -0.05], [1,1,1], 'light', 35, [side * 0.35, -0.5, 0]);
+        add(buildBox(0.24, 0.20, 0.04), [side * 0.26, 0.36, 0.17], [0,0,0], [1,1,1], 'accent', 40, [side * 0.35, 0.25, 0.35]);
+      }
+      break;
+    }
+    case 'dress': {
+      // Fitted bodice + shoulder straps + waist sash + flared A-line skirt + hem glow
+      add(buildBox(0.66, 0.54, 0.30), [0, 0.42, 0], [0,0,0], [1,1,1], 'primary', 36, [0, 0.4, 0]);
+      add(buildBox(0.10, 0.22, 0.26), [-0.22, 0.76, 0], [0,0,0], [1,1,1], 'light', 42, [-0.25, 0.65, 0]);
+      add(buildBox(0.10, 0.22, 0.26), [0.22, 0.76, 0], [0,0,0], [1,1,1], 'light', 42, [0.25, 0.65, 0]);
+      add(buildCylinder(0.35, 0.35, 0.10, 28), [0, 0.12, 0], [0,0,0], [1, 1, 0.55], 'accent', 58, [0, 0.12, 0.3]);
+      add(buildCylinder(0.33, 0.86, 0.96, 32), [0, -0.40, 0], [0,0,0], [1, 1, 0.68], 'primary', 38, [0, -0.25, 0]);
+      add(buildTorus(0.84, 0.03, 32, 10), [0, -0.86, 0], [Math.PI / 2, 0, 0], [1, 0.68, 1], 'light', 55, [0, -0.58, 0]);
+      break;
+    }
+    case 'cap': {
+      // Structured crown dome + seam band + button + curved visor brim
+      add(buildSphere(0.58, 28, 16), [0, 0.02, -0.08], [0,0,0], [1, 0.78, 1.05], 'primary', 42, [0, 0.3, 0]);
+      add(buildTorus(0.58, 0.03, 28, 10), [0, -0.02, -0.08], [Math.PI / 2, 0, 0], [1, 1.05, 1], 'dark', 26, [0, 0.08, 0]);
+      add(buildSphere(0.065, 14, 10), [0, 0.48, -0.08], [0,0,0], [1,1,1], 'accent', 80, [0, 0.68, 0]);
+      add(buildBox(0.84, 0.055, 0.64), [0, -0.08, 0.56], [0.14, 0, 0], [1,1,1], 'primary', 46, [0, -0.1, 0.65]);
+      add(buildBox(0.80, 0.025, 0.58), [0, -0.11, 0.55], [0.14, 0, 0], [1,1,1], 'dark', 24, [0, -0.2, 0.65]);
+      add(buildBox(0.24, 0.16, 0.04), [0, 0.16, 0.48], [-0.24, 0, 0], [1,1,1], 'glow', 95, [0, 0.25, 0.68]);
+      break;
+    }
+    case 'sunglasses': {
+      // Dual frames + tinted lenses + metal bridge + temple arms
+      for (const side of [-1, 1]) {
+        add(buildBox(0.58, 0.38, 0.07), [side * 0.37, 0.04, 0.26], [0, 0, side * -0.04], [1,1,1], 'dark', 65, [side * 0.35, 0.15, 0.4]);
+        add(buildBox(0.49, 0.29, 0.085), [side * 0.37, 0.04, 0.26], [0, 0, side * -0.04], [1,1,1], 'screen', 120, [side * 0.35, 0.15, 0.58]);
+        add(buildBox(0.055, 0.08, 1.18), [side * 0.67, 0.10, -0.32], [0.04, 0, 0], [1,1,1], 'primary', 72, [side * 0.68, 0.15, -0.2]);
+      }
+      add(buildBox(1.28, 0.045, 0.05), [0, 0.23, 0.26], [0,0,0], [1,1,1], 'metal', 105, [0, 0.42, 0.45]);
+      add(buildBox(0.22, 0.05, 0.06), [0, 0.08, 0.26], [0,0,0], [1,1,1], 'metal', 105, [0, 0.2, 0.45]);
+      break;
+    }
+    case 'handbag': {
+      // Structured leather tote + flap + gold lock + dual arched handles
+      add(buildBox(1.16, 0.86, 0.46), [0, -0.24, 0], [0,0,0], [1,1,1], 'primary', 52, [0, -0.1, 0]);
+      add(buildBox(1.18, 0.28, 0.48), [0, 0.12, 0.02], [0,0,0], [1,1,1], 'accent', 58, [0, 0.2, 0.18]);
+      add(buildBox(0.18, 0.14, 0.06), [0, -0.02, 0.27], [0,0,0], [1,1,1], 'metal', 110, [0, 0.08, 0.55]);
+      add(buildTorus(0.32, 0.042, 24, 10, Math.PI), [0, 0.26, 0.16], [0,0,0], [1,1,1], 'dark', 40, [0, 0.65, 0.2]);
+      add(buildTorus(0.32, 0.042, 24, 10, Math.PI), [0, 0.26, -0.16], [0,0,0], [1,1,1], 'dark', 40, [0, 0.65, -0.2]);
+      break;
+    }
+    case 'tv': {
+      // Ultra-wide 4K OLED panel + metallic trim + neck stand + weighted base
+      add(buildBox(1.94, 1.10, 0.06), [0, 0.24, -0.02], [0,0,0], [1,1,1], 'dark', 45, [0, 0.2, -0.25]);
+      add(buildBox(1.84, 1.00, 0.05), [0, 0.24, 0.02], [0,0,0], [1,1,1], 'screen', 120, [0, 0.2, 0.35]);
+      add(buildBox(1.96, 0.045, 0.08), [0, -0.31, 0], [0,0,0], [1,1,1], 'metal', 98, [0, -0.15, 0.2]);
+      add(buildBox(0.24, 0.42, 0.08), [0, -0.54, -0.05], [0,0,0], [1,1,1], 'metal', 95, [0, -0.4, -0.2]);
+      add(buildBox(0.96, 0.05, 0.44), [0, -0.76, 0.02], [0,0,0], [1,1,1], 'primary', 65, [0, -0.62, 0]);
+      break;
+    }
+    case 'tablet': {
+      // Edge-to-edge Pro Tablet + magnetic stylus pen
+      add(buildBox(1.24, 1.66, 0.06), [0, 0.02, 0], [0,0,0], [1,1,1], 'metal', 95, [0, 0, -0.2]);
+      add(buildBox(1.18, 1.60, 0.04), [0, 0.02, -0.03], [0,0,0], [1,1,1], 'primary', 72, [0, 0, -0.5]);
+      add(buildBox(1.14, 1.54, 0.04), [0, 0.02, 0.03], [0,0,0], [1,1,1], 'screen', 120, [0, 0, 0.45]);
+      add(buildCylinder(0.032, 0.032, 1.08, 16), [0.74, 0.02, 0.03], [0,0,0], [1,1,1], 'light', 88, [0.95, 0.05, 0.2]);
+      add(buildCylinder(0.005, 0.032, 0.12, 16), [0.74, 0.62, 0.03], [0,0,0], [1,1,1], 'glow', 110, [0.95, 0.45, 0.2]);
+      break;
+    }
+    case 'earbuds': {
+      // Open TWS charging pod + glow LED + twin earbuds
+      add(buildBox(0.86, 0.62, 0.44), [0, -0.24, 0], [0,0,0], [1,1,1], 'primary', 80, [0, -0.3, 0]);
+      add(buildBox(0.86, 0.24, 0.44), [0, 0.26, -0.24], [-0.75, 0, 0], [1,1,1], 'accent', 78, [0, 0.6, -0.4]);
+      add(buildBox(0.76, 0.08, 0.36), [0, 0.08, 0], [0,0,0], [1,1,1], 'dark', 35, [0, 0.02, 0]);
+      add(buildBox(0.22, 0.04, 0.04), [0, -0.18, 0.23], [0,0,0], [1,1,1], 'glow', 120, [0, -0.2, 0.45]);
+      for (const side of [-1, 1]) {
+        add(buildCylinder(0.055, 0.04, 0.44, 16), [side * 0.22, 0.32, 0.05], [0.1, 0, side * -0.12], [1,1,1], 'light', 85, [side * 0.42, 0.52, 0.2]);
+        add(buildSphere(0.14, 18, 12), [side * 0.19, 0.54, 0.08], [0,0,0], [1,1,1], 'light', 85, [side * 0.42, 0.72, 0.25]);
+        add(buildSphere(0.075, 14, 10), [side * 0.11, 0.54, 0.14], [0,0,0], [1,1,1], 'dark', 30, [side * 0.3, 0.72, 0.35]);
+      }
+      break;
+    }
+    case 'bottle': {
+      // Insulated steel water bottle + tapered neck + loop cap
+      add(buildCylinder(0.36, 0.38, 1.32, 28), [0, -0.26, 0], [0,0,0], [1,1,1], 'primary', 76, [0, -0.1, 0]);
+      add(buildCylinder(0.39, 0.39, 0.12, 28), [0, -0.88, 0], [0,0,0], [1,1,1], 'metal', 105, [0, -0.52, 0]);
+      add(buildCylinder(0.18, 0.36, 0.24, 28), [0, 0.50, 0], [0,0,0], [1,1,1], 'primary', 76, [0, 0.35, 0]);
+      add(buildCylinder(0.20, 0.20, 0.18, 24), [0, 0.70, 0], [0,0,0], [1,1,1], 'dark', 40, [0, 0.65, 0]);
+      add(buildTorus(0.14, 0.028, 20, 10), [0, 0.88, 0], [0,0,0], [1,1,1], 'metal', 98, [0, 0.9, 0]);
+      break;
+    }
+    case 'chair': {
+      // Gaming / Ergonomic office chair: seat + high backrest + bolster + armrests + star base
+      add(buildBox(0.96, 0.16, 0.88), [0, -0.24, 0.06], [0,0,0], [1,1,1], 'dark', 32, [0, -0.1, 0.2]);
+      add(buildBox(0.84, 1.04, 0.14), [0, 0.36, -0.34], [-0.1, 0, 0], [1,1,1], 'primary', 48, [0, 0.3, -0.35]);
+      add(buildBox(0.76, 0.20, 0.16), [0, 0.05, -0.30], [-0.1, 0, 0], [1,1,1], 'accent', 55, [0, 0.1, -0.15]);
+      add(buildBox(0.48, 0.22, 0.14), [0, 0.74, -0.36], [-0.1, 0, 0], [1,1,1], 'accent', 55, [0, 0.65, -0.15]);
+      for (const side of [-1, 1]) {
+        add(buildBox(0.08, 0.32, 0.08), [side * 0.50, -0.08, 0.04], [0,0,0], [1,1,1], 'metal', 95, [side * 0.55, 0, 0]);
+        add(buildBox(0.12, 0.06, 0.48), [side * 0.50, 0.10, 0.08], [0,0,0], [1,1,1], 'dark', 30, [side * 0.65, 0.15, 0]);
+      }
+      add(buildCylinder(0.075, 0.085, 0.58, 18), [0, -0.58, 0.04], [0,0,0], [1,1,1], 'metal', 100, [0, -0.45, 0]);
+      add(buildBox(1.16, 0.07, 0.12), [0, -0.88, 0.04], [0, 0.4, 0], [1,1,1], 'metal', 95, [0, -0.7, 0]);
+      add(buildBox(0.12, 0.07, 1.16), [0, -0.88, 0.04], [0, 0.4, 0], [1,1,1], 'metal', 95, [0, -0.7, 0]);
+      break;
+    }
+    case 'book': {
+      // Stacked hardcover collector books + pages + bookmark ribbon
+      add(buildBox(1.18, 0.24, 1.48), [0, -0.44, 0], [0, 0.12, 0], [1,1,1], 'primary', 38, [0, -0.35, 0]);
+      add(buildBox(1.10, 0.18, 1.40), [0.03, -0.44, 0], [0, 0.12, 0], [1,1,1], 'light', 20, [0.1, -0.35, 0]);
+      add(buildBox(1.06, 0.22, 1.36), [0.04, -0.18, -0.02], [0, -0.18, 0], [1,1,1], 'accent', 44, [0, 0.08, 0]);
+      add(buildBox(0.98, 0.16, 1.28), [0.07, -0.18, -0.02], [0, -0.18, 0], [1,1,1], 'light', 20, [0.1, 0.08, 0]);
+      add(buildBox(0.94, 0.18, 1.24), [-0.02, 0.06, 0.02], [0, 0.06, 0], [1,1,1], 'dark', 46, [0, 0.42, 0]);
+      add(buildBox(0.46, 0.025, 0.56), [-0.02, 0.16, 0.02], [0, 0.06, 0], [1,1,1], 'metal', 100, [0, 0.65, 0]);
+      break;
+    }
+    case 'perfume': {
+      // Crystal flacon + primary essence core + gold atomizer collar + luxury cap
+      add(buildBox(0.84, 0.96, 0.48), [0, -0.22, 0], [0,0,0], [1,1,1], 'light', 96, [0, -0.15, 0]);
+      add(buildBox(0.66, 0.76, 0.34), [0, -0.24, 0], [0,0,0], [1,1,1], 'primary', 88, [0, -0.15, 0]);
+      add(buildBox(0.46, 0.34, 0.50), [0, -0.22, 0], [0,0,0], [1,1,1], 'metal', 105, [0, -0.1, 0.38]);
+      add(buildCylinder(0.15, 0.17, 0.16, 22), [0, 0.34, 0], [0,0,0], [1,1,1], 'metal', 110, [0, 0.35, 0]);
+      add(buildBox(0.40, 0.36, 0.40), [0, 0.58, 0], [0, 0.25, 0], [1,1,1], 'dark', 75, [0, 0.75, 0]);
+      add(buildBox(0.28, 0.06, 0.28), [0, 0.76, 0], [0, 0.25, 0], [1,1,1], 'glow', 110, [0, 0.92, 0]);
       break;
     }
     default: {

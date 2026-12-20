@@ -1,4 +1,4 @@
-import { mount3DViewer } from '/engine3d.js';
+import { mount3DViewer, MODEL_3D_GROUPS } from '/engine3d.js?v=20261220-gallery';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -472,7 +472,7 @@ async function renderProductsTab(content) {
             <img src="${esc(p.image)}" alt="" />
             <div>
               <strong>${esc(p.title)}</strong>
-              <div style="font-size:10.5px;color:var(--muted)">${esc(p.brand)} · ${esc(p.category)}${p.flipkart_url ? ' · <span style="color:var(--blue)">Flipkart Linked ↗</span>' : ''}</div>
+              <div style="font-size:10.5px;color:var(--muted)">${esc(p.brand)} · ${esc(p.category)}${(p.images?.length || 1) > 1 ? ` · <span style="color:#0f766e;font-weight:700">📷 ${p.images.length} photos</span>` : ''}${p.flipkart_url ? ' · <span style="color:var(--blue)">Flipkart Linked ↗</span>' : ''}</div>
             </div>
           </div>
         </td>
@@ -537,6 +537,37 @@ async function renderProductsTab(content) {
   $('#adm-add-prod-btn').addEventListener('click', () => openProductModal(null, sellers));
 }
 
+function compressProductPhotoFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read the selected photo.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid image file.'));
+      img.onload = () => {
+        const maxDim = 900;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/jpeg', 0.82));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function renderModel3dOptions(selected = 'headphones') {
+  return MODEL_3D_GROUPS.map(g => `<optgroup label="${esc(g.label)}">${g.items.map(item => `<option value="${esc(item.id)}" ${selected === item.id ? 'selected' : ''}>${esc(item.label)}</option>`).join('')}</optgroup>`).join('');
+}
+
 async function openProductModal(product = null, sellersList = null) {
   let sellers = sellersList;
   if (!sellers) {
@@ -544,7 +575,8 @@ async function openProductModal(product = null, sellersList = null) {
   }
   const editing = Boolean(product);
   const needsReview = editing && (product.approval_status === 'PENDING' || product.approval_status === 'REJECTED');
-  const models = ['headphones', 'phone', 'laptop', 'watch', 'band', 'sneaker', 'speaker', 'camera', 'backpack', 'lamp', 'skincare', 'box'];
+  const existingImgs = Array.isArray(product?.images) && product.images.length ? product.images : (product?.image ? [product.image] : ['https://images.unsplash.com/photo-1546435770-a3e426bf472b?auto=format&fit=crop&w=900&q=85']);
+  const slotVals = [0, 1, 2, 3, 4].map(i => existingImgs[i] || '');
 
   openModal(`
     <div class="modal-head">
@@ -562,7 +594,7 @@ async function openProductModal(product = null, sellersList = null) {
           <div class="field"><label>Description</label><textarea name="description" required>${esc(product?.description || '')}</textarea></div>
           <div class="form-grid">
             <div class="field"><label>Category</label><select name="category">${['Mobiles & Tech','Electronics','Fashion','Beauty','Home & Living','Books & Media','Sports'].map(c => `<option ${product?.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
-            <div class="field"><label>3D Model Geometry</label><select name="model3d" id="adm-m3d-select">${models.map(m => `<option value="${m}" ${(product?.model3d || 'headphones') === m ? 'selected' : ''}>${m}</option>`).join('')}</select></div>
+            <div class="field"><label>3D Model Geometry (Shown After Photos)</label><select name="model3d" id="adm-m3d-select">${renderModel3dOptions(product?.model3d || 'headphones')}</select></div>
           </div>
           <div class="form-grid">
             <div class="field"><label>Selling Price (₹)</label><input name="price" type="number" min="0" required value="${product?.price ?? ''}" /></div>
@@ -581,7 +613,18 @@ async function openProductModal(product = null, sellersList = null) {
             </div>
             <div class="field"><label>Badge (Optional)</label><input name="badge" value="${esc(product?.badge || '')}" placeholder="BESTSELLER, NEW..." /></div>
           </div>
-          <div class="field"><label>Image URL</label><input name="image" type="url" required value="${esc(product?.image || 'https://images.unsplash.com/photo-1546435770-a3e426bf472b?auto=format&fit=crop&w=900&q=85')}" /></div>
+          <div class="field">
+            <label>Real Product Photos (1 Required + Up to 4 More — URL or Upload)</label>
+            <div class="img-slots-wrap">
+              ${slotVals.map((val, idx) => `
+                <div class="img-slot-row">
+                  <img class="img-slot-thumb" data-adm-slot-prev="${idx}" src="${esc(val || '/favicon.svg?v=20261219-logo2')}" alt="" />
+                  <input name="imgSlot${idx}" data-adm-slot-inp="${idx}" ${idx === 0 ? 'required' : ''} value="${esc(val)}" placeholder="${idx === 0 ? 'Photo 1 (Main Real Photo URL or Upload)...' : `Photo ${idx + 1} (Optional URL or Upload)...`}" />
+                  <input type="file" accept="image/*" hidden data-adm-slot-file="${idx}" />
+                  <button type="button" class="img-slot-upload" data-adm-slot-pick="${idx}">📷 Upload</button>
+                </div>`).join('')}
+            </div>
+          </div>
           <div class="field"><label>Flipkart Affiliate / Product URL (Optional — enables "Buy on Flipkart ↗")</label><input name="flipkartUrl" type="url" value="${esc(product?.flipkart_url || '')}" placeholder="https://www.flipkart.com/..." /></div>
           <div class="form-error" id="adm-prod-err"></div>
           <button class="btn btn-primary" type="submit" style="height:42px">${needsReview ? '✓ Save Fix & List Live →' : editing ? 'Save Product Changes' : 'Publish Product to Storefront →'}</button>
@@ -604,9 +647,30 @@ async function openProductModal(product = null, sellersList = null) {
   mountPreview($('#adm-m3d-select').value);
   $('#adm-m3d-select').addEventListener('change', (e) => mountPreview(e.target.value));
 
+  $$('[data-adm-slot-inp]').forEach(inp => inp.addEventListener('input', () => {
+    const idx = inp.dataset.admSlotInp;
+    const prev = $(`[data-adm-slot-prev="${idx}"]`);
+    if (prev) prev.src = inp.value.trim() || '/favicon.svg?v=20261219-logo2';
+  }));
+  $$('[data-adm-slot-pick]').forEach(btn => btn.addEventListener('click', () => $(`[data-adm-slot-file="${btn.dataset.admSlotPick}"]`)?.click()));
+  $$('[data-adm-slot-file]').forEach(fileInp => fileInp.addEventListener('change', async () => {
+    const file = fileInp.files?.[0];
+    if (!file) return;
+    const idx = fileInp.dataset.admSlotFile;
+    try {
+      const dataUrl = await compressProductPhotoFile(file);
+      const inp = $(`[data-adm-slot-inp="${idx}"]`);
+      const prev = $(`[data-adm-slot-prev="${idx}"]`);
+      if (inp) inp.value = dataUrl;
+      if (prev) prev.src = dataUrl;
+    } catch (err) { $('#adm-prod-err').textContent = err.message; }
+  }));
+
   $('#adm-prod-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const body = Object.fromEntries(new FormData(e.currentTarget).entries());
+    const fd = Object.fromEntries(new FormData(e.currentTarget).entries());
+    const images = [0, 1, 2, 3, 4].map(i => (fd[`imgSlot${i}`] || '').trim()).filter(Boolean);
+    const body = { ...fd, images, image: images[0] || '' };
     body.price = Number(body.price);
     body.mrp = Number(body.mrp);
     body.stock = Number(body.stock);
