@@ -1,4 +1,4 @@
-const CACHE_NAME = 'shopnex-shell-v20';
+const CACHE_NAME = 'shopnex-shell-v21';
 const SHELL_ASSETS = ['/', '/index.html', '/styles.css?v=20261220-wallet', '/app.js?v=20261220-wallet', '/qr.js', '/engine3d.js?v=20261220-gallery', '/favicon.svg?v=20261219-logo3', '/icon-192.png?v=20261219-logo3', '/icon-512.png?v=20261219-logo3', '/icon-maskable-192.png?v=20261219-logo3', '/icon-maskable-512.png?v=20261219-logo3', '/manifest.webmanifest?v=20261219-logo3'];
 
 self.addEventListener('install', (event) => {
@@ -13,7 +13,7 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  if (event.request.method !== 'GET' || url.pathname.startsWith('/api/') || url.pathname.startsWith('/admin') || url.pathname.startsWith('/health')) return;
+  if (event.request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/') || url.pathname.startsWith('/admin') || url.pathname.startsWith('/health')) return;
   event.respondWith(
     fetch(event.request, { cache: 'no-store' })
       .then((res) => {

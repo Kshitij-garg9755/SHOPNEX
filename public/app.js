@@ -444,7 +444,7 @@ function productCard(product) {
   const comparing = state.compare.has(product.id);
   return `<article class="product-card" data-tilt-card>
     <div class="product-image-wrap" data-view-product="${product.id}">
-      <img src="${escapeHTML(product.image)}" alt="${escapeHTML(product.title)}" loading="lazy" />
+      <img src="${escapeHTML(product.image)}" alt="${escapeHTML(product.title)}" referrerpolicy="no-referrer" loading="lazy" />
       ${product.badge ? `<span class="product-badge">${escapeHTML(product.badge)}</span>` : ''}
       <span class="card-3d-pill" data-view-3d="${product.id}">◈ 3D VIEW</span>
     </div>
@@ -765,7 +765,7 @@ async function openProduct(id, initialMode = 'photo') {
           <div class="detail-thumbs" id="detail-thumbs">
             ${gallery.map((imgUrl, idx) => `
               <button type="button" class="detail-thumb-btn ${viewMode === 'photo' && idx === 0 ? 'active' : ''}" data-thumb-idx="${idx}" title="Photo ${idx + 1}">
-                <img src="${escapeHTML(imgUrl)}" alt="Photo ${idx + 1}" />
+                <img src="${escapeHTML(imgUrl)}" alt="Photo ${idx + 1}" referrerpolicy="no-referrer" />
               </button>`).join('')}
             <button type="button" class="detail-thumb-btn detail-thumb-3d ${viewMode === '3d' ? 'active' : ''}" data-thumb-mode="3d" title="360° Interactive 3D View">
               <span>◈</span><span>3D View</span>
@@ -959,7 +959,7 @@ async function openProduct(id, initialMode = 'photo') {
       if (viewMode === 'ar') startArView();
     } else {
       const currentImg = gallery[activeImgIdx] || product.image;
-      stageContent.innerHTML = `<img src="${escapeHTML(currentImg)}" alt="${escapeHTML(product.title)} (${activeImgIdx + 1})" />`;
+      stageContent.innerHTML = `<img src="${escapeHTML(currentImg)}" alt="${escapeHTML(product.title)} (${activeImgIdx + 1})" referrerpolicy="no-referrer" />`;
     }
   }
   renderStage();
