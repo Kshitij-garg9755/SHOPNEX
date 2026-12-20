@@ -1,5 +1,5 @@
-const CACHE_NAME = 'shopnex-shell-v22';
-const SHELL_ASSETS = ['/', '/index.html', '/styles.css?v=20261220-realmap', '/app.js?v=20261220-realmap', '/realmap.js?v=20261220-realmap', '/qr.js', '/engine3d.js?v=20261220-gallery', '/favicon.svg?v=20261219-logo3', '/icon-192.png?v=20261219-logo3', '/icon-512.png?v=20261219-logo3', '/icon-maskable-192.png?v=20261219-logo3', '/icon-maskable-512.png?v=20261219-logo3', '/manifest.webmanifest?v=20261219-logo3'];
+const CACHE_NAME = 'shopnex-shell-v23';
+const SHELL_ASSETS = ['/', '/index.html', '/styles.css?v=20261220-realmap', '/app.js?v=20261220-wake', '/realmap.js?v=20261220-realmap', '/qr.js', '/engine3d.js?v=20261220-gallery', '/favicon.svg?v=20261219-logo3', '/icon-192.png?v=20261219-logo3', '/icon-512.png?v=20261219-logo3', '/icon-maskable-192.png?v=20261219-logo3', '/icon-maskable-512.png?v=20261219-logo3', '/manifest.webmanifest?v=20261219-logo3'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS)).then(() => self.skipWaiting()));

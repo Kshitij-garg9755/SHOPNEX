@@ -98,7 +98,25 @@ const myOrdersTab = () => (state.user?.role === 'customer' ? 'orders' : 'my-orde
 async function api(path, options = {}) {
   const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
   if (state.token) headers.Authorization = `Bearer ${state.token}`;
-  const response = await fetch(path, { ...options, headers });
+  const method = String(options.method || 'GET').toUpperCase();
+  const maxAttempts = method === 'GET' ? 2 : 1;
+  let response;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      response = await fetch(path, { ...options, headers });
+      if (response.status >= 502 && attempt < maxAttempts) {
+        await new Promise(r => setTimeout(r, 2200));
+        continue;
+      }
+      break;
+    } catch (err) {
+      if (attempt < maxAttempts) {
+        await new Promise(r => setTimeout(r, 2200));
+        continue;
+      }
+      throw new Error('Server is waking up or unreachable. Please retry in a few seconds.');
+    }
+  }
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     if (response.status === 401 && !path.startsWith('/api/auth/')) clearSession(false);
@@ -353,7 +371,8 @@ async function loadProducts() {
     renderFlashDeals();
     renderProducts();
   } catch (error) {
-    $('#product-grid').innerHTML = `<div class="empty-state">${escapeHTML(error.message)}</div>`;
+    $('#product-grid').innerHTML = `<div class="empty-state">${escapeHTML(error.message)} <button id="catalog-retry-btn">Retry →</button></div>`;
+    $('#catalog-retry-btn')?.addEventListener('click', loadProducts);
   }
 }
 
