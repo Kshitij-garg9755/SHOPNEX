@@ -1325,20 +1325,25 @@ async function renderEmailSettingsTab(content) {
       </div>
 
       <div class="card">
-        <div class="card-head"><h2>Why Spam Happens &amp; Primary Inbox Fix</h2></div>
+        <div class="card-head"><h2>Stop Spam &amp; Hide Personal Gmail</h2></div>
         <div class="card-body">
-          <p style="margin:0 0 10px;font-size:12px;color:#475569;line-height:1.55">
-            <strong>Tip for Primary Inbox:</strong> Sending automated OTPs from a personal <code>@gmail.com</code> via home PC IP often triggers Gmail's Spam filter (especially when sending to yourself).
-          </p>
-          <ol style="margin:0 0 12px;padding-left:18px;display:grid;gap:7px;font-size:12px;color:#475569;line-height:1.5">
-            <li><strong>Live on Render Free?</strong> Render Free blocks SMTP ports (465/587), so Gmail App Password times out! Use <strong>Gmail via Apps Script (HTTPS)</strong> or <strong>Brevo API</strong>.</li>
-            <li><strong>2-Min Gmail Apps Script Setup:</strong> Open <code>script.google.com</code> → New Project → paste this code → <strong>Deploy → New deployment → Web app (Who has access: Anyone)</strong> → paste URL on left:</li>
+          <div style="margin:0 0 10px;padding:9px 11px;border-radius:9px;background:#fef2f2;border:1px solid #fecaca;font-size:11.5px;color:#991b1b;line-height:1.5">
+            <strong>⚠️ Personal Gmail Kyu Dikh Rahi Thi &amp; Spam Kyu Hota Hai:</strong>
+            <ul style="margin:5px 0 0;padding-left:16px;display:grid;gap:4px">
+              <li>Personal <code>@gmail.com</code> (jaise <code>gargk2257@gmail.com</code>) par Google asli email ID hide nahi karne deta, aur automated OTP/order mails bhejne par Gmail use <strong>Spam</strong> me daalta hai.</li>
+              <li><strong>Fix 1 (Personal Gmail Hide Karo):</strong> Naya free store Gmail (e.g. <code>shopnex.orders@gmail.com</code>) bana kar uspe Apps Script deploy karein, ya <strong>Brevo API</strong> use karein!</li>
+              <li><strong>Fix 2 (Sender Name SHOPNEX Set Karo):</strong> Neeche diya updated Apps Script (jisme <code>name: d.fromName || 'SHOPNEX'</code> hai) paste karke <strong>Deploy → Manage deployments → Edit (New version)</strong> zaroor karein.</li>
+            </ul>
+          </div>
+          <ol style="margin:0 0 10px;padding-left:18px;display:grid;gap:6px;font-size:11.5px;color:#475569;line-height:1.5">
+            <li><strong>Best for Primary Inbox (Brevo Free):</strong> <code>app.brevo.com</code> par free account bana kar apna store Gmail verify karein → <strong>SMTP &amp; API → API Keys → Generate new API key (<code>xkeysib-...</code>)</strong> paste karein.</li>
+            <li><strong>Ya Updated Apps Script Code Paste Karein (Sender Name = SHOPNEX):</strong></li>
           </ol>
           <pre style="margin:0 0 14px;padding:10px;border-radius:8px;background:#0f172a;color:#e2e8f0;font-size:10.5px;overflow:auto;line-height:1.45">function allowGmail() { GmailApp.getAliases(); }
 function doPost(e) {
   try {
     var d = JSON.parse(e.postData.contents);
-    GmailApp.sendEmail(d.to, d.subject, d.text, { htmlBody: d.html });
+    GmailApp.sendEmail(d.to, d.subject, d.text, { name: d.fromName || 'SHOPNEX', htmlBody: d.html });
     return ContentService.createTextOutput(JSON.stringify({ ok: true })).setMimeType(ContentService.MimeType.JSON);
   } catch (err) {
     return ContentService.createTextOutput(JSON.stringify({ ok: false, error: err.message })).setMimeType(ContentService.MimeType.JSON);

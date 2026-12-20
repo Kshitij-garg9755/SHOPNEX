@@ -696,138 +696,129 @@ function getSmtpConfig() {
 }
 
 function buildOtpMailContent(cleanFrom, cleanName, code, { purpose = 'login', orderId = '', itemSummary = '', deliveredBy = '', orderTotal = '', returnType = '', returnReason = '', statusNote = '', refundAmount = '', walletBalance = '' } = {}) {
+  const wrapHtml = (inner) => `<!doctype html><html><body style="margin:0;padding:16px;background:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;font-size:14px;line-height:1.65;color:#1e293b"><div style="max-width:500px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;padding:20px 22px">${inner}<hr style="border:0;border-top:1px solid #e2e8f0;margin:18px 0 12px"/><div style="font-size:12px;color:#64748b">${cleanFrom} · Order &amp; Account Updates</div></div></body></html>`;
+
   if (purpose === 'wallet_refund') {
     const cleanItems = String(itemSummary || '').replace(/[<>&\r\n]/g, '').slice(0, 100);
-    const subject = `${cleanFrom}: Rs ${refundAmount} refund credited to your Wallet (#${orderId})`;
+    const subject = `Wallet balance updated for order #${orderId} (${cleanFrom})`;
     const textPart = [
       `Hi ${cleanName},`,
       '',
-      `Rs ${refundAmount} has been credited to your ${cleanFrom} Wallet for returned order (#${orderId})${cleanItems ? ` (${cleanItems})` : ''}, approved by Admin.`,
-      `Available Wallet Balance: Rs ${walletBalance}`,
-      'You can use this balance on your next order.',
+      `We have added Rs ${refundAmount} to your ${cleanFrom} Wallet for returned order #${orderId}${cleanItems ? ` (${cleanItems})` : ''}.`,
+      `Your updated wallet balance is Rs ${walletBalance}. You can use it anytime at checkout.`,
       '',
-      `Thank you,`,
-      `${cleanFrom}`,
+      `Best regards,`,
+      `${cleanFrom} Team`,
     ].join('\r\n');
-    const htmlPart = [
-      `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6;color:#222222;max-width:480px">`,
-      `<p>Hi ${cleanName},</p>`,
-      `<p><strong>Rs ${refundAmount}</strong> has been transferred to your <strong>${cleanFrom} Wallet</strong> for order (<strong>#${orderId}</strong>)${cleanItems ? ` (${cleanItems})` : ''}, processed on behalf of Admin.</p>`,
-      `<p>Available Wallet Balance: <strong>Rs ${walletBalance}</strong></p>`,
-      `<p>Thank you for shopping with ${cleanFrom},<br/>${cleanFrom}</p>`,
-      `</div>`,
-    ].join('');
+    const htmlPart = wrapHtml([
+      `<p style="margin:0 0 10px">Hi ${cleanName},</p>`,
+      `<p style="margin:0 0 10px">We have added <strong>Rs ${refundAmount}</strong> to your ${cleanFrom} Wallet for order <strong>#${orderId}</strong>${cleanItems ? ` (${cleanItems})` : ''}.</p>`,
+      `<p style="margin:0 0 10px">Updated Wallet Balance: <strong>Rs ${walletBalance}</strong>. You can apply this directly on your next order.</p>`,
+      `<p style="margin:0">Best regards,<br/><strong>${cleanFrom} Team</strong></p>`,
+    ].join(''));
     return { subject, textPart, htmlPart };
   }
   if (purpose === 'order_placed') {
     const cleanItems = String(itemSummary || '').replace(/[<>&\r\n]/g, '').slice(0, 120);
-    const subject = `${cleanFrom}: Order confirmed (#${orderId})`;
+    const subject = `Order #${orderId} confirmed — ${cleanFrom}`;
     const textPart = [
       `Hi ${cleanName},`,
       '',
-      `Your ${cleanFrom} order (#${orderId})${cleanItems ? ` for ${cleanItems}` : ''} is confirmed.`,
-      orderTotal ? `Total: Rs ${orderTotal}` : '',
-      'You can track live updates anytime from My Orders.',
+      `Thank you for your order (#${orderId})${cleanItems ? ` for ${cleanItems}` : ''}.`,
+      orderTotal ? `Order Total: Rs ${orderTotal}` : '',
+      'You can follow live delivery updates inside My Orders.',
       '',
-      `Thank you for shopping with ${cleanFrom},`,
-      `${cleanFrom}`,
+      `Best regards,`,
+      `${cleanFrom} Team`,
     ].filter(Boolean).join('\r\n');
-    const htmlPart = [
-      `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6;color:#222222;max-width:480px">`,
-      `<p>Hi ${cleanName},</p>`,
-      `<p>Your ${cleanFrom} order (<strong>#${orderId}</strong>)${cleanItems ? ` for ${cleanItems}` : ''} is confirmed.</p>`,
-      orderTotal ? `<p>Total Amount: <strong>Rs ${orderTotal}</strong></p>` : '',
-      `<p>You can track your order live inside <strong>My Orders</strong>.</p>`,
-      `<p>Thank you for shopping with ${cleanFrom},<br/>${cleanFrom}</p>`,
-      `</div>`,
-    ].join('');
+    const htmlPart = wrapHtml([
+      `<p style="margin:0 0 10px">Hi ${cleanName},</p>`,
+      `<p style="margin:0 0 10px">Thank you for shopping with ${cleanFrom}. Your order <strong>#${orderId}</strong>${cleanItems ? ` (${cleanItems})` : ''} is confirmed.</p>`,
+      orderTotal ? `<p style="margin:0 0 10px">Order Total: <strong>Rs ${orderTotal}</strong></p>` : '',
+      `<p style="margin:0 0 10px">You can check live delivery updates anytime in <strong>My Orders</strong>.</p>`,
+      `<p style="margin:0">Best regards,<br/><strong>${cleanFrom} Team</strong></p>`,
+    ].join(''));
     return { subject, textPart, htmlPart };
   }
   if (purpose === 'return_requested' || purpose === 'return_update') {
     const cleanItems = String(itemSummary || '').replace(/[<>&\r\n]/g, '').slice(0, 100);
     const reqKind = returnType === 'REPLACEMENT' ? 'replacement' : 'return';
     const subject = purpose === 'return_update'
-      ? `${cleanFrom}: ${reqKind} update for order (${orderId})`
-      : `${cleanFrom}: ${reqKind} request received (${orderId})`;
+      ? `Update on your ${reqKind} for order #${orderId} (${cleanFrom})`
+      : `Request received for order #${orderId} (${cleanFrom})`;
     const msgLine = purpose === 'return_update'
-      ? `${statusNote || `Your ${reqKind} status has been updated.`}`
-      : `We received your ${reqKind} request for order (${orderId})${cleanItems ? ` (${cleanItems})` : ''}. A pickup partner will collect the item soon.${returnReason ? ` Reason: ${returnReason}` : ''}`;
-    const textPart = [`Hi ${cleanName},`, '', msgLine, '', `Thank you,`, `${cleanFrom}`].join('\r\n');
-    const htmlPart = [
-      `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6;color:#222222;max-width:480px">`,
-      `<p>Hi ${cleanName},</p>`,
-      `<p>${msgLine}</p>`,
-      `<p>Thank you,<br/>${cleanFrom}</p>`,
-      `</div>`,
-    ].join('');
+      ? `${statusNote || `Your ${reqKind} request status has been updated.`}`
+      : `We received your ${reqKind} request for order #${orderId}${cleanItems ? ` (${cleanItems})` : ''}. Our delivery partner will arrive for pickup soon.${returnReason ? ` Note: ${returnReason}` : ''}`;
+    const textPart = [`Hi ${cleanName},`, '', msgLine, '', `Best regards,`, `${cleanFrom} Team`].join('\r\n');
+    const htmlPart = wrapHtml([
+      `<p style="margin:0 0 10px">Hi ${cleanName},</p>`,
+      `<p style="margin:0 0 10px">${msgLine}</p>`,
+      `<p style="margin:0">Best regards,<br/><strong>${cleanFrom} Team</strong></p>`,
+    ].join(''));
     return { subject, textPart, htmlPart };
   }
   if (purpose === 'delivered') {
     const cleanItems = String(itemSummary || '').replace(/[<>&\r\n]/g, '').slice(0, 100);
     const cleanRider = String(deliveredBy || '').replace(/[<>&\r\n]/g, '').slice(0, 60);
     const itemLine = cleanItems ? ` (${cleanItems})` : '';
-    const subject = `${cleanFrom}: Your order (${orderId}) is delivered`;
+    const subject = `Package delivered for order #${orderId} (${cleanFrom})`;
     const textPart = [
       `Hi ${cleanName},`,
       '',
-      `Good news! Your ${cleanFrom} order (${orderId})${itemLine} has been delivered${cleanRider ? ` by ${cleanRider}` : ''}.`,
-      orderTotal ? `Amount: Rs ${orderTotal}` : '',
-      'Your handover code has been verified.',
+      `Your ${cleanFrom} order #${orderId}${itemLine} has been delivered${cleanRider ? ` by ${cleanRider}` : ''}.`,
+      orderTotal ? `Order Total: Rs ${orderTotal}` : '',
+      'Thank you for shopping with us.',
       '',
-      `Thank you for shopping with ${cleanFrom},`,
-      `${cleanFrom}`,
+      `Best regards,`,
+      `${cleanFrom} Team`,
     ].filter(Boolean).join('\r\n');
-    const htmlPart = [
-      `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6;color:#222222;max-width:480px">`,
-      `<p>Hi ${cleanName},</p>`,
-      `<p>Good news! Your ${cleanFrom} order (<strong>#${orderId}</strong>)${itemLine} has been <strong>delivered</strong>${cleanRider ? ` by ${cleanRider}` : ''}.</p>`,
-      orderTotal ? `<p>Order Total: <strong>Rs ${orderTotal}</strong> · Handover verified.</p>` : `<p>Handover verified.</p>`,
-      `<p>Thank you for shopping with ${cleanFrom},<br/>${cleanFrom}</p>`,
-      `</div>`,
-    ].join('');
+    const htmlPart = wrapHtml([
+      `<p style="margin:0 0 10px">Hi ${cleanName},</p>`,
+      `<p style="margin:0 0 10px">Your ${cleanFrom} order <strong>#${orderId}</strong>${itemLine} has been <strong>delivered</strong>${cleanRider ? ` by ${cleanRider}` : ''}.</p>`,
+      orderTotal ? `<p style="margin:0 0 10px">Order Total: <strong>Rs ${orderTotal}</strong></p>` : '',
+      `<p style="margin:0">Best regards,<br/><strong>${cleanFrom} Team</strong></p>`,
+    ].join(''));
     return { subject, textPart, htmlPart };
   }
   if (purpose === 'delivery') {
     const cleanItems = String(itemSummary || '').replace(/[<>&\r\n]/g, '').slice(0, 80);
     const itemLine = cleanItems ? ` for ${cleanItems}` : '';
-    const subject = `${cleanFrom} delivery verification (#${orderId})`;
+    const subject = `Your parcel handover code for order #${orderId} (${cleanFrom})`;
     const textPart = [
       `Hi ${cleanName},`,
       '',
-      `Your ${cleanFrom} delivery partner is nearby for order #${orderId}${itemLine}.`,
-      `Please share verification number ${code} at handover (valid for 10 minutes).`,
+      `Our delivery partner has arrived for your ${cleanFrom} order #${orderId}${itemLine}.`,
+      `Your handover confirmation code is: ${code} (valid for 10 minutes).`,
+      'Please share this code only after receiving your parcel.',
       '',
-      `Regards,`,
-      `${cleanFrom} Support`,
+      `Best regards,`,
+      `${cleanFrom} Team`,
     ].join('\r\n');
-    const htmlPart = [
-      `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6;color:#222222;max-width:460px">`,
-      `<p>Hi ${cleanName},</p>`,
-      `<p>Your ${cleanFrom} order (#${orderId})${itemLine} is ready for handover. Your confirmation number is <strong>${code}</strong>.</p>`,
-      `<p>Please share this only after receiving your package. Valid for 10 minutes.</p>`,
-      `<p>Regards,<br/>${cleanFrom} Support</p>`,
-      `</div>`,
-    ].join('');
+    const htmlPart = wrapHtml([
+      `<p style="margin:0 0 10px">Hi ${cleanName},</p>`,
+      `<p style="margin:0 0 10px">Our delivery partner has arrived for order <strong>#${orderId}</strong>${itemLine}.</p>`,
+      `<p style="margin:0 0 10px">Handover code: <strong style="font-size:18px;letter-spacing:2px;color:#0f172a">${code}</strong> (valid 10 minutes)</p>`,
+      `<p style="margin:0 0 10px;color:#475569">Please share this number only after checking your parcel.</p>`,
+      `<p style="margin:0">Best regards,<br/><strong>${cleanFrom} Team</strong></p>`,
+    ].join(''));
     return { subject, textPart, htmlPart };
   }
-  const subject = `${cleanFrom} account verification`;
+  const subject = `Your sign-in code for ${cleanFrom}`;
   const textPart = [
     `Hi ${cleanName},`,
     '',
-    `Use ${code} to complete your ${cleanFrom} sign-in.`,
-    'This verification expires in 5 minutes.',
+    `Your ${cleanFrom} sign-in code is: ${code}`,
+    'This code stays valid for 5 minutes.',
     '',
-    'Regards,',
-    `${cleanFrom} Support`,
+    'Best regards,',
+    `${cleanFrom} Team`,
   ].join('\r\n');
-  const htmlPart = [
-    `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6;color:#222222;max-width:460px">`,
-    `<p>Hi ${cleanName},</p>`,
-    `<p>Use <strong>${code}</strong> to complete your ${cleanFrom} sign-in. It expires in 5 minutes.</p>`,
-    `<p>If you did not request this, you can safely ignore this message.</p>`,
-    `<p>Regards,<br/>${cleanFrom} Support</p>`,
-    `</div>`,
-  ].join('');
+  const htmlPart = wrapHtml([
+    `<p style="margin:0 0 10px">Hi ${cleanName},</p>`,
+    `<p style="margin:0 0 10px">Your ${cleanFrom} sign-in code is: <strong style="font-size:18px;letter-spacing:2px;color:#0f172a">${code}</strong></p>`,
+    `<p style="margin:0 0 10px;color:#475569">This code expires in 5 minutes. If you did not ask to sign in, you can ignore this message.</p>`,
+    `<p style="margin:0">Best regards,<br/><strong>${cleanFrom} Team</strong></p>`,
+  ].join(''));
   return { subject, textPart, htmlPart };
 }
 
