@@ -1339,12 +1339,16 @@ async function renderEmailSettingsTab(content) {
             <li><strong>Best for Primary Inbox (Brevo Free):</strong> <code>app.brevo.com</code> par free account bana kar apna store Gmail verify karein → <strong>SMTP &amp; API → API Keys → Generate new API key (<code>xkeysib-...</code>)</strong> paste karein.</li>
             <li><strong>Ya Updated Apps Script Code Paste Karein (Sender Name = SHOPNEX):</strong></li>
           </ol>
-          <pre style="margin:0 0 14px;padding:10px;border-radius:8px;background:#0f172a;color:#e2e8f0;font-size:10.5px;overflow:auto;line-height:1.45">function allowGmail() { GmailApp.getAliases(); }
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+            <strong style="font-size:11px;color:#0f172a">Apps Script Code v2 (SHOPNEX Name Fix):</strong>
+            <button type="button" class="btn btn-outline btn-sm" id="copy-apps-script" style="padding:3px 9px;font-size:10.5px">📋 Copy Code</button>
+          </div>
+          <pre id="apps-script-code" style="margin:0 0 14px;padding:10px;border-radius:8px;background:#0f172a;color:#e2e8f0;font-size:10.5px;overflow:auto;line-height:1.45">function allowGmail() { GmailApp.getAliases(); }
 function doPost(e) {
   try {
     var d = JSON.parse(e.postData.contents);
     GmailApp.sendEmail(d.to, d.subject, d.text, { name: d.fromName || 'SHOPNEX', htmlBody: d.html });
-    return ContentService.createTextOutput(JSON.stringify({ ok: true })).setMimeType(ContentService.MimeType.JSON);
+    return ContentService.createTextOutput(JSON.stringify({ ok: true, scriptVer: 2 })).setMimeType(ContentService.MimeType.JSON);
   } catch (err) {
     return ContentService.createTextOutput(JSON.stringify({ ok: false, error: err.message })).setMimeType(ContentService.MimeType.JSON);
   }
@@ -1457,6 +1461,12 @@ function doPost(e) {
     } catch (err) { $('#gmail-cfg-err').textContent = err.message; }
   });
 
+  $('#copy-apps-script')?.addEventListener('click', async () => {
+    const code = $('#apps-script-code')?.textContent || '';
+    try { await navigator.clipboard.writeText(code); showToast('📋 Updated Apps Script v2 code copied!'); }
+    catch { showToast('Select & copy the Apps Script code box.'); }
+  });
+
   $('#gmail-test-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const btn = $('button[type="submit"]', e.currentTarget);
@@ -1466,7 +1476,10 @@ function doPost(e) {
     if (statusEl) { statusEl.textContent = ''; statusEl.style.color = '#475569'; }
     try {
       const res = await api('/api/admin/email-test', { method: 'POST', body: JSON.stringify({ to: $('#test-email-to').value.trim() }) });
-      if (statusEl) { statusEl.textContent = `✓ ${res.message}`; statusEl.style.color = '#15803d'; }
+      if (statusEl) {
+        statusEl.textContent = res.outdatedAppsScript ? res.message : `✓ ${res.message}`;
+        statusEl.style.color = res.outdatedAppsScript ? '#b45309' : '#15803d';
+      }
       showToast(res.message);
     } catch (err) {
       if (statusEl) { statusEl.textContent = `✕ ${err.message}`; statusEl.style.color = '#dc2626'; }

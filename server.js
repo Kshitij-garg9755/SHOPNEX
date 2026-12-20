@@ -851,7 +851,7 @@ async function sendOtpEmail({ to, code = '', recipientName = 'Customer', purpose
       }
       throw new Error(`Gmail Apps Script error (${res.status}): ${detail}`);
     }
-    return;
+    return { provider: 'apps_script', scriptVer: Number(data?.scriptVer || 1) };
   }
 
   if (cfg.provider === 'brevo') {
@@ -1822,8 +1822,16 @@ async function api(req, res, url) {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) return fail(res, 400, 'Enter a valid recipient email address.');
       const testCode = String(Math.floor(100000 + Math.random() * 900000));
       try {
-        await sendOtpEmail({ to, code: testCode, recipientName: user.name });
-        return sendJson(res, 200, { ok: true, message: `Test OTP email sent to ${to}! Check your inbox.` });
+        const info = await sendOtpEmail({ to, code: testCode, recipientName: user.name });
+        const cfg = getSmtpConfig();
+        const outdatedAppsScript = cfg.provider === 'apps_script' && Number(info?.scriptVer || 1) < 2;
+        return sendJson(res, 200, {
+          ok: true,
+          outdatedAppsScript,
+          message: outdatedAppsScript
+            ? `⚠️ Mail sent to ${to}, par Google Apps Script par PURANA code chal raha hai (isliye gmail name aa raha hai)! Updated code paste karke Deploy → New version karein.`
+            : `Test OTP email sent to ${to} with sender "${cfg.fromName}"! Check Inbox.`,
+        });
       } catch (err) {
         return fail(res, 502, err.message);
       }
