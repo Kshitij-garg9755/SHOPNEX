@@ -2,13 +2,14 @@ import http from 'node:http';
 import tls from 'node:tls';
 import { networkInterfaces } from 'node:os';
 import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { extname, join, normalize } from 'node:path';
+import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
 const PUBLIC = join(ROOT, 'public');
+const PUBLIC_PREFIX = PUBLIC.endsWith(sep) ? PUBLIC : PUBLIC + sep;
 const DEFAULT_DATA = join(ROOT, 'data');
 let DATA = process.env.DATA_DIR ? normalize(process.env.DATA_DIR) : DEFAULT_DATA;
 try {
@@ -534,10 +535,99 @@ if (reviewCount === 0) {
   }
 }
 
+const IS_PRODUCTION = Boolean(process.env.RENDER || process.env.NODE_ENV === 'production');
+const SECRET_SOURCE = (process.env.APP_SECRET || process.env.CLOUD_SYNC_GITHUB_TOKEN || '').trim();
+const SECRET_KEY = SECRET_SOURCE ? createHash('sha256').update(`shopnex-vault:${SECRET_SOURCE}`).digest() : null;
+
+function encryptSecret(plain) {
+  const val = String(plain || '').trim();
+  if (!val || !SECRET_KEY || val.startsWith('enc:v1:')) return val;
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', SECRET_KEY, iv);
+  const encrypted = Buffer.concat([cipher.update(val, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `enc:v1:${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
+}
+
+function decryptSecret(stored) {
+  const val = String(stored || '').trim();
+  if (!val.startsWith('enc:v1:')) return val;
+  if (!SECRET_KEY) return '';
+  try {
+    const [, , ivHex, tagHex, dataHex] = val.split(':');
+    const decipher = createDecipheriv('aes-256-gcm', SECRET_KEY, Buffer.from(ivHex, 'hex'));
+    decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+    return Buffer.concat([decipher.update(Buffer.from(dataHex, 'hex')), decipher.final()]).toString('utf8');
+  } catch {
+    return '';
+  }
+}
+
+const rateBuckets = new Map();
+const deliveryOtpAttempts = new Map();
+
+function getClientIp(req) {
+  const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return xff || req.socket?.remoteAddress || 'unknown';
+}
+
+function hitRateLimit(bucketName, key, max, windowMs) {
+  let bucket = rateBuckets.get(bucketName);
+  if (!bucket) {
+    bucket = new Map();
+    rateBuckets.set(bucketName, bucket);
+  }
+  const now = Date.now();
+  const cutoff = now - windowMs;
+  const prev = (bucket.get(key) || []).filter(ts => ts > cutoff);
+  if (prev.length >= max) {
+    bucket.set(key, prev);
+    const retryAfterSec = Math.max(1, Math.ceil((prev[0] + windowMs - now) / 1000));
+    return { limited: true, retryAfterSec };
+  }
+  prev.push(now);
+  bucket.set(key, prev);
+  if (bucket.size > 4000) {
+    for (const [k, list] of bucket) {
+      const fresh = list.filter(ts => ts > cutoff);
+      if (!fresh.length) bucket.delete(k);
+      else bucket.set(k, fresh);
+    }
+  }
+  return { limited: false, retryAfterSec: 0 };
+}
+
+function enforceRateLimit(res, bucketName, key, max, windowMs, msg) {
+  const check = hitRateLimit(bucketName, key, max, windowMs);
+  if (!check.limited) return true;
+  res.setHeader('Retry-After', String(check.retryAfterSec));
+  fail(res, 429, `${msg} Try again in ${check.retryAfterSec}s.`);
+  return false;
+}
+
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'geolocation=(self), camera=(self), microphone=()',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' https: http: data: blob:; media-src 'self' blob:; connect-src 'self' data: blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+};
+
 const otpStore = new Map();
 
 const getSetting = (key, fallback = '') => db.prepare('SELECT value FROM settings WHERE key=?').get(key)?.value ?? fallback;
 const setSetting = (key, value) => db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)').run(key, String(value ?? ''));
+
+// Encrypt any legacy plaintext mail credentials at rest when vault key is available
+if (SECRET_KEY) {
+  for (const secretKey of ['smtp_pass', 'email_api_key']) {
+    const rawVal = getSetting(secretKey, '');
+    if (rawVal && !rawVal.startsWith('enc:v1:')) {
+      setSetting(secretKey, encryptSecret(rawVal));
+    }
+  }
+}
 const numSetting = (key, fallback = 0) => {
   const raw = String(getSetting(key, '') ?? '').trim();
   if (!raw) return fallback;
@@ -572,11 +662,13 @@ function computeOrderShipping(lines, discountedSubtotal) {
 function getSmtpConfig() {
   const provider = (getSetting('email_provider') || process.env.EMAIL_PROVIDER || 'gmail').trim().toLowerCase();
   const user = (getSetting('smtp_user') || process.env.SMTP_USER || '').trim();
-  const pass = (getSetting('smtp_pass') || process.env.SMTP_PASS || '').replace(/\s+/g, '');
-  const apiKey = (getSetting('email_api_key') || process.env.EMAIL_API_KEY || '').trim();
+  const pass = decryptSecret(getSetting('smtp_pass') || process.env.SMTP_PASS || '').replace(/\s+/g, '');
+  const apiKey = decryptSecret(getSetting('email_api_key') || process.env.EMAIL_API_KEY || '').trim();
   const fromName = (getSetting('smtp_from_name') || process.env.SMTP_FROM_NAME || 'SHOPNEX').trim();
-  const previewRaw = getSetting('allow_otp_preview', process.env.ALLOW_OTP_PREVIEW ?? '1');
-  const allowPreview = String(previewRaw) !== '0';
+  const envAllow = process.env.ALLOW_OTP_PREVIEW;
+  const dbExplicit = getSetting('allow_otp_preview_explicit', '');
+  const rawPreview = envAllow !== undefined ? envAllow : (IS_PRODUCTION && dbExplicit !== '1' ? '0' : getSetting('allow_otp_preview', IS_PRODUCTION ? '0' : '1'));
+  const allowPreview = String(rawPreview) === '1';
   const configured = provider === 'gmail'
     ? Boolean(user && pass)
     : (provider === 'apps_script' ? /^https?:\/\//i.test(apiKey) : Boolean(user && apiKey));
@@ -842,7 +934,7 @@ async function sendOtpEmail({ to, code = '', recipientName = 'Customer', purpose
 }
 
 const sendJson = (res, status, data) => {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
   res.end(JSON.stringify(data));
 };
 const fail = (res, status, message) => sendJson(res, status, { error: message });
@@ -1202,10 +1294,18 @@ async function api(req, res, url) {
     return sendJson(res, 200, { ok: true, database: 'sqlite', status: 'up', node: process.version, uptime: Math.round(process.uptime()) });
   }
   if (path === '/api/network-info' && method === 'GET') {
+    const ip = getClientIp(req);
+    const isLocal = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+    const viewer = getAuth(req);
+    const isStaff = viewer && ['admin', 'manager', 'seller', 'delivery'].includes(viewer.role);
+    if (!isLocal && !isStaff) {
+      return sendJson(res, 200, { port: null, lanUrls: [] });
+    }
     const activePort = Number(url.port) || Number(process.env.PORT) || 3000;
     return sendJson(res, 200, { port: activePort, lanUrls: getLanUrls(activePort) });
   }
   if (path === '/api/assistant/chat' && method === 'POST') {
+    if (!enforceRateLimit(res, 'ai:ip', getClientIp(req), 45, 5 * 60000, 'Too many assistant queries.')) return;
     const body = await readBody(req);
     return sendJson(res, 200, queryShoppingAssistant(text(body.message, 400)));
   }
@@ -1236,8 +1336,11 @@ async function api(req, res, url) {
     }
   }
   if (path === '/api/admin/login' && method === 'POST') {
+    const ip = getClientIp(req);
+    if (!enforceRateLimit(res, 'adminLogin:ip', ip, 25, 15 * 60000, 'Too many login attempts from your IP.')) return;
     const body = await readBody(req);
     const email = text(body.email, 180).toLowerCase();
+    if (!enforceRateLimit(res, 'adminLogin:acct', `${ip}:${email}`, 8, 15 * 60000, 'Too many failed Admin login attempts.')) return;
     const user = db.prepare('SELECT * FROM users WHERE email=?').get(email);
     if (!user || !checkPassword(String(body.password || ''), user.password_hash)) return fail(res, 401, 'Invalid Admin email or password.');
     if (!user.is_active) return fail(res, 403, 'This account is deactivated.');
@@ -1289,22 +1392,27 @@ async function api(req, res, url) {
   if (reviewMatch && method === 'POST') {
     const authUser = getAuth(req);
     if (!authUser) return fail(res, 401, 'Please sign in to post a review.');
+    if (!enforceRateLimit(res, 'review:user', String(authUser.id), 15, 15 * 60000, 'Too many review submissions.')) return;
     const id = Number(reviewMatch[1]);
     const prod = db.prepare('SELECT id,rating,reviews FROM products WHERE id=? AND is_active=1').get(id);
     if (!prod) return fail(res, 404, 'Product not found.');
+    const alreadyReviewed = db.prepare('SELECT id FROM reviews WHERE product_id=? AND user_id=? LIMIT 1').get(id, authUser.id);
+    if (alreadyReviewed) return fail(res, 409, 'You have already submitted a review for this product.');
     const body = await readBody(req);
     const rating = Math.round(Number(body.rating));
     const title = text(body.title, 100);
     const comment = text(body.comment, 600);
     if (!Number.isInteger(rating) || rating < 1 || rating > 5 || !comment) return fail(res, 400, 'Select a star rating (1-5) and write your review.');
-    db.prepare('INSERT INTO reviews(product_id,user_id,user_name,rating,title,comment,verified_purchase) VALUES(?,?,?,?,?,?,1)')
-      .run(id, authUser.id, authUser.name, rating, title || 'Verified Buyer Review', comment);
+    const purchased = Boolean(db.prepare("SELECT 1 FROM orders o JOIN order_items i ON i.order_id=o.id WHERE o.user_id=? AND i.product_id=? AND o.status!='CANCELLED' LIMIT 1").get(authUser.id, id));
+    const coinsReward = purchased ? 10 : 0;
+    db.prepare('INSERT INTO reviews(product_id,user_id,user_name,rating,title,comment,verified_purchase) VALUES(?,?,?,?,?,?,?)')
+      .run(id, authUser.id, authUser.name, rating, title || (purchased ? 'Verified Buyer Review' : 'Customer Review'), comment, purchased ? 1 : 0);
     const nextReviews = Number(prod.reviews) + 1;
     const nextRating = Number((((Number(prod.rating) * Number(prod.reviews)) + rating) / nextReviews).toFixed(1));
     db.prepare('UPDATE products SET rating=?,reviews=? WHERE id=?').run(nextRating, nextReviews, id);
-    db.prepare('UPDATE users SET super_coins=super_coins+10 WHERE id=?').run(authUser.id);
+    if (coinsReward > 0) db.prepare('UPDATE users SET super_coins=super_coins+? WHERE id=?').run(coinsReward, authUser.id);
     const nextCoins = Number(db.prepare('SELECT super_coins FROM users WHERE id=?').get(authUser.id)?.super_coins ?? 0);
-    return sendJson(res, 201, { ok: true, rating: nextRating, reviews: nextReviews, superCoins: nextCoins });
+    return sendJson(res, 201, { ok: true, rating: nextRating, reviews: nextReviews, superCoins: nextCoins, verifiedPurchase: purchased, superCoinsAwarded: coinsReward });
   }
 
   if (path === '/api/payment-config' && method === 'GET') {
@@ -1312,7 +1420,10 @@ async function api(req, res, url) {
   }
 
   if (path === '/api/auth/login' && method === 'POST') {
+    const ip = getClientIp(req);
+    if (!enforceRateLimit(res, 'login:ip', ip, 30, 15 * 60000, 'Too many login attempts from your IP.')) return;
     const body = await readBody(req); const email = text(body.email, 180).toLowerCase();
+    if (!enforceRateLimit(res, 'login:acct', `${ip}:${email}`, 10, 15 * 60000, 'Too many failed login attempts for this account.')) return;
     const user = db.prepare('SELECT * FROM users WHERE email=?').get(email);
     if (!user || !checkPassword(String(body.password || ''), user.password_hash)) return fail(res, 401, 'Email or password is incorrect.');
     if (!user.is_active) return fail(res, 403, 'Your account has been suspended by an administrator.');
@@ -1321,16 +1432,24 @@ async function api(req, res, url) {
   }
 
   if (path === '/api/auth/otp-request' && method === 'POST') {
+    const ip = getClientIp(req);
+    if (!enforceRateLimit(res, 'otpReq:ip', ip, 15, 10 * 60000, 'Too many OTP requests from your device.')) return;
     const body = await readBody(req);
     const email = text(body.email, 180).toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail(res, 400, 'Enter a valid Gmail or email address.');
+    const prevRec = otpStore.get(email);
+    if (prevRec && prevRec.sentAt && Date.now() - prevRec.sentAt < 25000) {
+      const waitSec = Math.ceil((25000 - (Date.now() - prevRec.sentAt)) / 1000);
+      return fail(res, 429, `Please wait ${waitSec}s before requesting another OTP.`);
+    }
+    if (!enforceRateLimit(res, 'otpReq:email', email, 5, 10 * 60000, 'Too many OTP requests for this email.')) return;
     const existing = db.prepare('SELECT id,name,email,role,is_active FROM users WHERE email=?').get(email);
     if (existing && !existing.is_active) return fail(res, 403, 'Your account is currently suspended.');
     if (existing && existing.role === 'admin') return fail(res, 403, 'Admin accounts must sign in with password on /admin.');
 
     const code = String(Math.floor(100000 + Math.random() * 900000));
     const displayName = existing?.name || email.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase()).slice(0, 50) || 'Customer';
-    otpStore.set(email, { code, expiresAt: Date.now() + 5 * 60000, isNewUser: !existing });
+    otpStore.set(email, { code, expiresAt: Date.now() + 5 * 60000, sentAt: Date.now(), attempts: 0, isNewUser: !existing });
 
     const smtp = getSmtpConfig();
     if (smtp.configured) {
@@ -1356,12 +1475,25 @@ async function api(req, res, url) {
   }
 
   if (path === '/api/auth/otp-verify' && method === 'POST') {
+    const ip = getClientIp(req);
+    if (!enforceRateLimit(res, 'otpVerify:ip', ip, 15, 10 * 60000, 'Too many OTP verification attempts.')) return;
     const body = await readBody(req);
     const email = text(body.email, 180).toLowerCase();
     const otp = text(body.otp, 10);
     const customName = text(body.name, 100);
     const record = otpStore.get(email);
-    if (!record || record.expiresAt < Date.now() || record.code !== otp) return fail(res, 401, 'Invalid or expired OTP. Request a new code.');
+    if (!record || record.expiresAt < Date.now()) {
+      otpStore.delete(email);
+      return fail(res, 401, 'Invalid or expired OTP. Request a new code.');
+    }
+    if (record.code !== otp) {
+      record.attempts = (record.attempts || 0) + 1;
+      if (record.attempts >= 5) {
+        otpStore.delete(email);
+        return fail(res, 401, 'Too many wrong OTP attempts. Request a new code.');
+      }
+      return fail(res, 401, `Invalid OTP (${5 - record.attempts} tries left).`);
+    }
     otpStore.delete(email);
 
     let account = db.prepare('SELECT id,name,email,role,phone,avatar,address_json,super_coins,is_active FROM users WHERE email=?').get(email);
@@ -1377,6 +1509,7 @@ async function api(req, res, url) {
   }
 
   if (path === '/api/auth/register' && method === 'POST') {
+    if (!enforceRateLimit(res, 'register:ip', getClientIp(req), 8, 60 * 60000, 'Too many signups from this IP.')) return;
     const body = await readBody(req); const name = text(body.name, 100); const email = text(body.email, 180).toLowerCase();
     const password = String(body.password || '');
     if (!name || !email.includes('@') || password.length < 8) return fail(res, 400, 'Enter your name, a valid email and a password with at least 8 characters.');
@@ -1447,6 +1580,7 @@ async function api(req, res, url) {
 
   if (path === '/api/support/tickets' && method === 'POST') {
     if (!user) return fail(res, 401, 'Sign in to send a support message.');
+    if (!enforceRateLimit(res, 'ticket:user', String(user.id), 12, 15 * 60000, 'Too many support tickets created.')) return;
     const body = await readBody(req);
     const subject = text(body.subject, 120);
     const category = text(body.category, 40) || 'General';
@@ -1578,10 +1712,11 @@ async function api(req, res, url) {
       }
       setSetting('email_provider', provider);
       setSetting('smtp_user', smtpUser);
-      if (smtpPass) setSetting('smtp_pass', smtpPass);
-      if (apiKey) setSetting('email_api_key', apiKey);
+      if (smtpPass) setSetting('smtp_pass', encryptSecret(smtpPass));
+      if (apiKey) setSetting('email_api_key', encryptSecret(apiKey));
       setSetting('smtp_from_name', fromName);
       setSetting('allow_otp_preview', allowPreview);
+      setSetting('allow_otp_preview_explicit', '1');
       const cfg = getSmtpConfig();
       return sendJson(res, 200, { ok: true, configured: cfg.configured });
     }
@@ -1790,6 +1925,7 @@ async function api(req, res, url) {
 
   if (path === '/api/orders' && method === 'POST') {
     if (!user) return fail(res, 401, 'Sign in before placing an order.');
+    if (!enforceRateLimit(res, 'order:user', String(user.id), 20, 10 * 60000, 'Too many order attempts.')) return;
     const body = await readBody(req);
     const address = body.address || {};
     const cleanAddress = { name: text(address.name, 100), phone: text(address.phone, 30), line1: text(address.line1, 180), city: text(address.city, 80), state: text(address.state, 80), pincode: text(address.pincode, 12) };
@@ -1797,10 +1933,16 @@ async function api(req, res, url) {
     const paymentMethod = ['UPI', 'CARD', 'NETBANKING', 'COD'].includes(String(body.paymentMethod || 'COD').toUpperCase())
       ? String(body.paymentMethod || 'COD').toUpperCase() : 'COD';
     const paymentRef = text(body.paymentRef, 80);
-    if (paymentMethod !== 'COD' && paymentRef.length < 6) {
-      return fail(res, 400, `Complete ${paymentMethod} verification first (enter UTR / Transaction Reference).`);
+    if (paymentMethod !== 'COD') {
+      if (!/^[A-Za-z0-9._-]{6,60}$/.test(paymentRef)) {
+        return fail(res, 400, `Complete ${paymentMethod} verification first (enter a valid 6–60 character alphanumeric UTR / Reference).`);
+      }
+      const dupRef = db.prepare("SELECT id FROM orders WHERE LOWER(payment_ref)=LOWER(?) AND status!='CANCELLED' AND payment_ref!='' LIMIT 1").get(paymentRef);
+      if (dupRef) {
+        return fail(res, 409, 'This UTR / Transaction Reference has already been used on another order.');
+      }
     }
-    const paymentStatus = paymentMethod === 'COD' ? 'COD' : 'PAID';
+    const paymentStatus = paymentMethod === 'COD' ? 'COD' : 'PENDING_VERIFICATION';
     const wantCoins = body.redeemCoins === true || Number(body.redeemCoins) > 0;
     if (!Array.isArray(body.items) || !body.items.length || body.items.length > 50) return fail(res, 400, 'Your cart is empty or too large.');
     const quantities = new Map();
@@ -1955,11 +2097,21 @@ async function api(req, res, url) {
       throw Object.assign(new Error('Enter the 6-digit Delivery OTP from the customer.'), { status: 400 });
     }
     if (!order.delivery_otp_hash || Number(order.delivery_otp_expires) < Date.now()) {
+      deliveryOtpAttempts.delete(order.id);
       throw Object.assign(new Error('Delivery OTP expired or not sent yet. Click "Send Delivery OTP" first.'), { status: 401 });
     }
     if (digest(`${order.id}:${cleanOtp}`) !== order.delivery_otp_hash) {
-      throw Object.assign(new Error('Incorrect Delivery OTP. Ask the customer to check their Gmail and try again.'), { status: 401 });
+      const prev = deliveryOtpAttempts.get(order.id);
+      const nextCount = (prev && prev.hash === order.delivery_otp_hash ? prev.count : 0) + 1;
+      if (nextCount >= 5) {
+        deliveryOtpAttempts.delete(order.id);
+        db.prepare("UPDATE orders SET delivery_otp_hash='', delivery_otp_expires=0, delivery_otp_preview='' WHERE id=?").run(order.id);
+        throw Object.assign(new Error('Too many wrong Delivery OTP attempts. Send a fresh OTP to the customer.'), { status: 401 });
+      }
+      deliveryOtpAttempts.set(order.id, { hash: order.delivery_otp_hash, count: nextCount });
+      throw Object.assign(new Error(`Incorrect Delivery OTP (${5 - nextCount} tries left).`), { status: 401 });
     }
+    deliveryOtpAttempts.delete(order.id);
     const nowIso = new Date().toISOString();
     const label = 'Delivered · Customer OTP Verified at Doorstep';
     const noteText = notes || 'Handover confirmed via Customer Gmail OTP';
@@ -2008,6 +2160,7 @@ async function api(req, res, url) {
   if (sendDeliveryOtpMatch && method === 'POST') {
     if (!user || !['delivery', 'manager', 'admin'].includes(user.role)) return fail(res, user ? 403 : 401, 'Delivery Partner access required.');
     const id = Number(sendDeliveryOtpMatch[1]);
+    if (!enforceRateLimit(res, 'delivOtpSend:order', `${user.id}:${id}`, 6, 15 * 60000, 'Too many Delivery OTP requests for this order.')) return;
     const order = db.prepare(`SELECT o.*, u.name AS customer_name, u.email AS customer_email
       FROM orders o JOIN users u ON u.id=o.user_id WHERE o.id=?`).get(id);
     if (!order) return fail(res, 404, 'Order not found.');
@@ -2227,23 +2380,30 @@ async function api(req, res, url) {
     const order = db.prepare(`SELECT o.*, u.name AS customer_name, u.email AS customer_email, u.phone AS customer_phone
       FROM orders o JOIN users u ON u.id=o.user_id WHERE o.id=?`).get(id);
     if (!order) return fail(res, 404, 'Order not found.');
-    const allowed = order.user_id === user.id || ['admin', 'manager', 'seller'].includes(user.role);
+    const isSellerForOrder = user.role === 'seller'
+      && Boolean(db.prepare('SELECT 1 FROM order_items i JOIN products p ON p.id=i.product_id WHERE i.order_id=? AND p.seller_id=? LIMIT 1').get(id, user.id));
+    const allowed = order.user_id === user.id || ['admin', 'manager'].includes(user.role) || isSellerForOrder;
     if (!allowed) return fail(res, 403, 'You do not have access to this invoice.');
     let addr = {};
     try { addr = JSON.parse(order.address_json || '{}'); } catch {}
-    const items = db.prepare('SELECT product_id,title,price,quantity FROM order_items WHERE order_id=?').all(id);
+    const allItems = db.prepare('SELECT i.product_id,i.title,i.price,i.quantity,p.seller_id FROM order_items i JOIN products p ON p.id=i.product_id WHERE i.order_id=?').all(id);
+    const items = (user.role === 'seller' && order.user_id !== user.id)
+      ? allItems.filter(i => i.seller_id === user.id).map(({ seller_id, ...rest }) => rest)
+      : allItems.map(({ seller_id, ...rest }) => rest);
+    const sellerSubtotal = items.reduce((s, i) => s + Number(i.price) * Number(i.quantity), 0);
+    const isSellerView = user.role === 'seller' && order.user_id !== user.id;
     return sendJson(res, 200, {
       invoiceNumber: `SNX-INV-${new Date(order.created_at).getFullYear() || 2026}-${String(order.id).padStart(5, '0')}`,
       order: {
         id: order.id,
         status: order.status,
-        subtotal: Number(order.subtotal),
-        shipping: Number(order.shipping),
-        discount: Number(order.discount || 0),
-        couponCode: order.coupon_code || '',
-        coinsUsed: Number(order.coins_used || 0),
-        coinsDiscount: Number(order.coins_discount || 0),
-        total: Number(order.total),
+        subtotal: isSellerView ? sellerSubtotal : Number(order.subtotal),
+        shipping: isSellerView ? 0 : Number(order.shipping),
+        discount: isSellerView ? 0 : Number(order.discount || 0),
+        couponCode: isSellerView ? '' : (order.coupon_code || ''),
+        coinsUsed: isSellerView ? 0 : Number(order.coins_used || 0),
+        coinsDiscount: isSellerView ? 0 : Number(order.coins_discount || 0),
+        total: isSellerView ? sellerSubtotal : Number(order.total),
         paymentMethod: order.payment_method || 'COD',
         paymentRef: order.payment_ref || '',
         paymentStatus: order.payment_status || (order.payment_method === 'COD' ? 'COD' : 'PAID'),
@@ -2252,9 +2412,9 @@ async function api(req, res, url) {
       },
       customer: {
         name: addr.name || order.customer_name || 'Customer',
-        email: order.customer_email || '',
-        phone: addr.phone || order.customer_phone || '',
-        address: addr,
+        email: isSellerView ? '' : (order.customer_email || ''),
+        phone: isSellerView ? '' : (addr.phone || order.customer_phone || ''),
+        address: isSellerView ? { city: addr.city || '', state: addr.state || '', pincode: addr.pincode || '' } : addr,
       },
       items,
       merchant: (() => {
@@ -2394,7 +2554,7 @@ async function api(req, res, url) {
   if (cancelOrderMatch && method === 'POST') {
     if (!user) return fail(res, 401, 'Sign in to cancel an order.');
     const id = Number(cancelOrderMatch[1]);
-    const order = db.prepare('SELECT id,user_id,status FROM orders WHERE id=?').get(id);
+    const order = db.prepare('SELECT id,user_id,status,coins_used FROM orders WHERE id=?').get(id);
     if (!order) return fail(res, 404, 'Order not found.');
     if (order.user_id !== user.id && !['manager', 'admin'].includes(user.role)) return fail(res, 403, 'You can only cancel your own orders.');
     if (!['CONFIRMED', 'PACKED'].includes(order.status)) return fail(res, 409, `Order in ${order.status} state can no longer be cancelled.`);
@@ -2404,9 +2564,34 @@ async function api(req, res, url) {
       const restoreStock = db.prepare('UPDATE products SET stock=stock+? WHERE id=?');
       for (const line of lines) restoreStock.run(line.quantity, line.product_id);
       db.prepare("UPDATE orders SET status='CANCELLED' WHERE id=?").run(id);
+      db.prepare('UPDATE users SET super_coins=MAX(0, super_coins - 25 + COALESCE(?, 0)) WHERE id=?').run(Number(order.coins_used || 0), order.user_id);
+      recordTrackingEvent({ orderId: id, status: 'CANCELLED', label: 'Order Cancelled & SuperCoins Adjusted', updatedBy: user.name });
       db.exec('COMMIT');
-      return sendJson(res, 200, { ok: true });
+      const nextCoins = Number(db.prepare('SELECT super_coins FROM users WHERE id=?').get(user.id)?.super_coins ?? 0);
+      return sendJson(res, 200, { ok: true, superCoins: nextCoins });
     } catch (error) { db.exec('ROLLBACK'); throw error; }
+  }
+  const paymentVerifyMatch = path.match(/^\/api\/orders\/(\d+)\/payment-status$/);
+  if (paymentVerifyMatch && method === 'PATCH') {
+    if (!user || !['manager', 'admin'].includes(user.role)) return fail(res, user ? 403 : 401, 'Manager or Admin access is required.');
+    const id = Number(paymentVerifyMatch[1]);
+    const body = await readBody(req);
+    const nextPayStatus = text(body.paymentStatus, 32).toUpperCase();
+    if (!['PAID', 'PENDING_VERIFICATION', 'FAILED'].includes(nextPayStatus)) {
+      return fail(res, 400, 'Choose PAID, PENDING_VERIFICATION, or FAILED.');
+    }
+    const order = db.prepare('SELECT id,status,payment_method,payment_ref FROM orders WHERE id=?').get(id);
+    if (!order) return fail(res, 404, 'Order not found.');
+    db.prepare('UPDATE orders SET payment_status=? WHERE id=?').run(nextPayStatus, id);
+    recordTrackingEvent({
+      orderId: id,
+      status: order.status,
+      label: nextPayStatus === 'PAID'
+        ? `Payment Verified (${order.payment_method}${order.payment_ref ? ` · ${order.payment_ref}` : ''})`
+        : nextPayStatus === 'FAILED' ? 'Payment Verification Failed / Unpaid' : 'Payment Marked Pending Verification',
+      updatedBy: user.name,
+    });
+    return sendJson(res, 200, { ok: true, paymentStatus: nextPayStatus });
   }
   const fulfillMatch = path.match(/^\/api\/orders\/(\d+)\/fulfillment$/);
   if (fulfillMatch && method === 'PATCH') {
@@ -2425,7 +2610,7 @@ async function api(req, res, url) {
     const body = await readBody(req); const status = text(body.status, 30).toUpperCase();
     if (!['CONFIRMED', 'PACKED', 'SHIPPED', 'DELIVERED', 'CANCELLED'].includes(status)) return fail(res, 400, 'Unsupported order status.');
     const id = Number(statusMatch[1]);
-    const order = db.prepare('SELECT id,status FROM orders WHERE id=?').get(id);
+    const order = db.prepare('SELECT id,user_id,status,coins_used FROM orders WHERE id=?').get(id);
     if (!order) return fail(res, 404, 'Order not found.');
     const transitions = { CONFIRMED: ['PACKED', 'CANCELLED'], PACKED: ['SHIPPED', 'CANCELLED'], SHIPPED: ['DELIVERED'], DELIVERED: [], CANCELLED: [] };
     if (!transitions[order.status]?.includes(status)) return fail(res, 409, `An order cannot move from ${order.status} to ${status}.`);
@@ -2435,6 +2620,7 @@ async function api(req, res, url) {
         const lines = db.prepare('SELECT product_id,quantity FROM order_items WHERE order_id=?').all(id);
         const restoreStock = db.prepare('UPDATE products SET stock=stock+? WHERE id=?');
         for (const line of lines) restoreStock.run(line.quantity, line.product_id);
+        db.prepare('UPDATE users SET super_coins=MAX(0, super_coins - 25 + COALESCE(?, 0)) WHERE id=?').run(Number(order.coins_used || 0), order.user_id);
       }
       const nowIso = new Date().toISOString();
       db.prepare('UPDATE orders SET status=? WHERE id=?').run(status, id);
@@ -2610,11 +2796,11 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/admin' || url.pathname === '/admin/') requested = 'admin.html';
     if (url.pathname === '/favicon.ico') requested = 'icon-192.png';
     const file = normalize(join(PUBLIC, requested));
-    if (!file.startsWith(PUBLIC) || !existsSync(file) || !statSync(file).isFile()) return fail(res, 404, 'Page not found.');
+    if (!file.startsWith(PUBLIC_PREFIX) || !existsSync(file) || !statSync(file).isFile()) return fail(res, 404, 'Page not found.');
     res.writeHead(200, {
       'Content-Type': MIME[extname(file)] || 'application/octet-stream',
       'Cache-Control': 'no-store, no-cache, must-revalidate',
-      'X-Content-Type-Options': 'nosniff',
+      ...SECURITY_HEADERS,
     });
     if (req.method === 'HEAD') return res.end();
     const stream = createReadStream(file);

@@ -1081,9 +1081,11 @@ async function openProduct(id, initialMode = 'photo') {
     const form = Object.fromEntries(new FormData(e.currentTarget).entries());
     try {
       const res = await api(`/api/products/${id}/reviews`, { method: 'POST', body: JSON.stringify({ rating: Number(form.rating), title: form.title, comment: form.comment }) });
-      showToast('Thank you! Your review is live ★ (+10 SuperCoins)');
+      const msg = res.superCoinsAwarded > 0
+        ? `Thank you! Verified review is live ★ (+${res.superCoinsAwarded} SuperCoins)`
+        : 'Thank you! Your review is live ★ (Verified orders earn +10 SuperCoins)';
+      showToast(msg);
       if (typeof res.superCoins === 'number') syncCoins(res.superCoins);
-      else addCoins(10);
       loadProducts();
       openProduct(id, viewMode);
     } catch (err) { showToast(err.message); }
@@ -2192,7 +2194,7 @@ function orderRowsHTML(orders, user, forceCustomerView = false) {
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
           <strong>Order #${order.id} · ${formatDate(order.created_at)}</strong>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-            <span class="status-pill">${escapeHTML(order.payment_method || 'COD')}${order.payment_status === 'PAID' ? ' · PAID ✓' : ''}</span>
+            <span class="status-pill">${escapeHTML(order.payment_method || 'COD')}${order.payment_status === 'PAID' ? ' · PAID ✓' : order.payment_status === 'PENDING_VERIFICATION' ? ' · ⏳ VERIFYING UTR' : order.payment_status === 'FAILED' ? ' · ✕ FAILED' : ''}</span>
             <strong>${money(order.total)}</strong>
             ${order.status !== 'CANCELLED' ? `<button class="button button-lime" style="min-height:30px;padding:0 12px;font-size:10.5px" data-track-live="${order.id}">📍 Track Product Live</button>` : ''}
             <button class="button button-blue" style="min-height:30px;padding:0 11px;font-size:10.5px" data-invoice-id="${order.id}">🧾 Invoice PDF</button>
@@ -2463,7 +2465,7 @@ async function openDashboard(tab = 'overview') {
           catch (error) { select.value = previous; showToast(error.message); }
         }));
         $$('[data-cancel-order]', mount).forEach(btn => btn.addEventListener('click', async () => {
-          try { await api(`/api/orders/${btn.dataset.cancelOrder}/cancel`, { method: 'POST' }); showToast('Order cancelled & stock restored.'); allOrders = (await api(ordersApiUrl)).orders || []; renderOrderMount(); loadProducts(); }
+          try { const res = await api(`/api/orders/${btn.dataset.cancelOrder}/cancel`, { method: 'POST' }); if (typeof res.superCoins === 'number') syncCoins(res.superCoins); showToast('Order cancelled & stock restored.'); allOrders = (await api(ordersApiUrl)).orders || []; renderOrderMount(); loadProducts(); }
           catch (err) { showToast(err.message); }
         }));
       };

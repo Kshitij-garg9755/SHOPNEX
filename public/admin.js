@@ -971,7 +971,15 @@ async function renderOrdersTab(content) {
         </td>
         <td style="font-size:11px">
           ${(o.items || []).map(i => `${esc(i.title)} × ${i.quantity}`).join('<br/>')}
-          <div style="margin-top:4px"><strong>${money(o.total)}</strong> · <span style="color:var(--muted)">${esc(o.payment_method)}</span></div>
+          <div style="margin-top:4px">
+            <strong>${money(o.total)}</strong> · <span style="color:var(--muted)">${esc(o.payment_method)}</span>
+            ${o.payment_method && o.payment_method !== 'COD' ? `
+              <div style="margin-top:4px;display:flex;gap:5px;align-items:center;flex-wrap:wrap">
+                <span class="pill ${o.payment_status === 'PAID' ? 'pill-green' : o.payment_status === 'FAILED' ? 'pill-red' : 'pill-amber'}">${o.payment_status === 'PAID' ? '✓ PAID' : o.payment_status === 'FAILED' ? '✕ UNPAID' : '⏳ VERIFY UTR'}</span>
+                ${o.payment_ref ? `<code style="font-size:10px;background:#f1f5f9;padding:1px 5px;border-radius:4px">${esc(o.payment_ref)}</code>` : ''}
+                ${o.payment_status !== 'PAID' ? `<button class="btn btn-primary btn-sm" style="padding:2px 8px;font-size:10px" data-verify-pay="${o.id}" data-pay-next="PAID">✓ Verify Paid</button>` : `<button class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:10px;color:var(--red)" data-verify-pay="${o.id}" data-pay-next="FAILED">Flag Unpaid</button>`}
+              </div>` : ''}
+          </div>
         </td>
         <td>
           <select class="select-input" style="height:30px;font-size:11px;min-width:155px" data-assign-dp="${o.id}">
@@ -992,6 +1000,14 @@ async function renderOrdersTab(content) {
         </td>
       </tr>`;
     }).join('') : '<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:24px">No orders match this filter.</td></tr>';
+
+    $$('[data-verify-pay]', tbody).forEach(btn => btn.addEventListener('click', async () => {
+      try {
+        await api(`/api/orders/${btn.dataset.verifyPay}/payment-status`, { method: 'PATCH', body: JSON.stringify({ paymentStatus: btn.dataset.payNext }) });
+        showToast(btn.dataset.payNext === 'PAID' ? `✓ Order #${btn.dataset.verifyPay} payment verified as PAID` : `Order #${btn.dataset.verifyPay} flagged FAILED`);
+        renderOrdersTab(content);
+      } catch (err) { showToast(err.message); }
+    }));
 
     $$('[data-assign-dp]', tbody).forEach(sel => sel.addEventListener('change', async () => {
       try {
@@ -1219,6 +1235,7 @@ async function renderEmailSettingsTab(content) {
               <input type="checkbox" name="allowPreview" ${cfg.allowPreview ? 'checked' : ''} />
               Allow on-screen preview OTP if email provider is not configured
             </label>
+            <div style="font-size:11px;color:#b45309;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:7px 10px">🔒 <strong>Security Tip:</strong> Public website par hamesha email provider active rakhein aur preview OFF rakhein taaki kisi aur ka OTP screen par na dikhe.</div>
             <div class="form-error" id="gmail-cfg-err"></div>
             <button class="btn btn-primary" type="submit" style="height:41px">Save Email OTP Settings →</button>
           </form>
