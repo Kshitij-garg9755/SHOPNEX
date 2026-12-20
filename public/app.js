@@ -90,6 +90,8 @@ const categoryColors = {
 };
 const roleNames = { customer: 'Customer', seller: 'Seller', manager: 'Manager', delivery: 'Delivery Partner', admin: 'Admin' };
 
+const myOrdersTab = () => (state.user?.role === 'customer' ? 'orders' : 'my-orders');
+
 async function api(path, options = {}) {
   const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
   if (state.token) headers.Authorization = `Bearer ${state.token}`;
@@ -186,7 +188,7 @@ function renderHeaderAccount(user) {
         ? `<img src="${escapeHTML(user.avatar)}" alt="" class="hdr-avatar-img" />`
         : escapeHTML(user.name.slice(0, 1).toUpperCase());
     }
-    if (ordersBtn) ordersBtn.innerHTML = user.role === 'delivery' ? '🚚 Deliveries &amp; OTP <span>↗</span>' : 'My Orders <span>↗</span>';
+    if (ordersBtn) ordersBtn.innerHTML = 'My Orders <span>↗</span>';
     if (sellerBtn) sellerBtn.innerHTML = user.role === 'delivery' ? '🚚 Delivery Hub <span>↗</span>' : ['seller', 'manager', 'admin'].includes(user.role) ? 'Studio Workspace <span>↗</span>' : 'Become a Seller <span>↗</span>';
   } else {
     $('#account-eyebrow').textContent = 'HEY, THERE';
@@ -1362,7 +1364,7 @@ function showOrderSuccessModal(result) {
   $('#done-order').addEventListener('click', () => { closeOverlay(); loadProducts(); });
   $('#invoice-order-btn').addEventListener('click', () => openInvoiceModal(result.order.id));
   $('#track-live-btn').addEventListener('click', () => openLiveTracker(result.order.id));
-  $('#track-order-btn').addEventListener('click', () => openDashboard('orders'));
+  $('#track-order-btn').addEventListener('click', () => openDashboard(myOrdersTab()));
 }
 
 async function openInvoiceModal(orderId) {
@@ -1444,7 +1446,7 @@ async function openInvoiceModal(orderId) {
       </div>
     `;
     $('#print-invoice-btn')?.addEventListener('click', () => window.print());
-    $('#inv-back-orders')?.addEventListener('click', () => openDashboard('orders'));
+    $('#inv-back-orders')?.addEventListener('click', () => openDashboard(myOrdersTab()));
   } catch (err) {
     const mount = $('#invoice-mount');
     if (mount) mount.innerHTML = `<div class="dash-empty">${escapeHTML(err.message)}</div>`;
@@ -1749,9 +1751,9 @@ function openAccount() {
   const user = state.user;
   const isDelivery = user.role === 'delivery';
   const isStaff = ['seller', 'manager', 'admin', 'delivery'].includes(user.role);
-  const canSupport = ['customer', 'manager', 'admin'].includes(user.role);
-  showOverlay(`<aside class="panel" role="dialog" aria-modal="true" aria-label="Your account"><div class="panel-head"><h2>My Account</h2><button class="close-button" aria-label="Close">×</button></div><div class="panel-body"><div style="display:flex;align-items:center;gap:12px;padding:9px 0 16px;border-bottom:1px solid var(--line)">${userAvatarHTML(user, 48)}<div style="min-width:0"><strong style="font-size:13.5px;display:block">${escapeHTML(user.name)}</strong><div style="font-size:11px;color:var(--muted);margin-top:2px;word-break:break-all">${escapeHTML(user.email)} · ${roleNames[user.role]}</div>${user.phone ? `<div style="font-size:11px;color:var(--blue);margin-top:2px;font-weight:700">📞 ${escapeHTML(user.phone)}</div>` : ''}</div></div><div style="display:grid;gap:10px;padding-top:16px">${user.role === 'admin' ? '<a class="button button-lime" href="/admin" style="justify-content:space-between">🛡️ Open Dedicated Admin Panel <span>↗</span></a>' : ''}<button class="button button-lime" id="account-orders" style="justify-content:space-between">${isDelivery ? '🚚 Delivery Orders & Live Location' : '📍 Track Orders & Products'} <span>→</span></button>${canSupport ? `<button class="button button-outline" id="account-support" style="justify-content:space-between">${user.role === 'customer' ? '🎧 Customer Support (Admin & Manager)' : '🎧 Customer Support Inbox'} <span>→</span></button>` : ''}<button class="button button-outline" id="account-edit-profile" style="justify-content:space-between">✏️ Edit Profile (Photo, Name, Gmail, Address) <span>→</span></button>${isStaff ? `<button class="button button-outline" id="account-dashboard" style="justify-content:space-between">${isDelivery ? '🚚 Open Delivery Partner Hub' : '🎛️ Open Studio Workspace'} <span>→</span></button>` : ''}<button class="button button-outline" id="sign-out" style="justify-content:space-between;color:#c62828">Sign Out <span>↗</span></button></div></div></aside>`, false);
-  $('#account-orders').addEventListener('click', () => openDashboard('orders'));
+  showOverlay(`<aside class="panel" role="dialog" aria-modal="true" aria-label="Your account"><div class="panel-head"><h2>My Account</h2><button class="close-button" aria-label="Close">×</button></div><div class="panel-body"><div style="display:flex;align-items:center;gap:12px;padding:9px 0 16px;border-bottom:1px solid var(--line)">${userAvatarHTML(user, 48)}<div style="min-width:0"><strong style="font-size:13.5px;display:block">${escapeHTML(user.name)}</strong><div style="font-size:11px;color:var(--muted);margin-top:2px;word-break:break-all">${escapeHTML(user.email)} · ${roleNames[user.role]}</div>${user.phone ? `<div style="font-size:11px;color:var(--blue);margin-top:2px;font-weight:700">📞 ${escapeHTML(user.phone)}</div>` : ''}</div></div><div style="display:grid;gap:10px;padding-top:16px">${user.role === 'admin' ? '<a class="button button-lime" href="/admin" style="justify-content:space-between">🛡️ Open Dedicated Admin Panel <span>↗</span></a>' : ''}<button class="button button-lime" id="account-my-orders" style="justify-content:space-between">🛍️ My Orders &amp; Live Tracking <span>→</span></button>${isDelivery ? `<button class="button button-outline" id="account-orders" style="justify-content:space-between">🚚 Delivery Orders &amp; Live Location <span>→</span></button>` : ''}<button class="button button-outline" id="account-support" style="justify-content:space-between">${['manager', 'admin'].includes(user.role) ? '🎧 Customer Support Inbox' : '🎧 Customer Support (Admin & Manager)'} <span>→</span></button><button class="button button-outline" id="account-edit-profile" style="justify-content:space-between">✏️ Edit Profile (Photo, Name, Gmail, Address) <span>→</span></button>${isStaff ? `<button class="button button-outline" id="account-dashboard" style="justify-content:space-between">${isDelivery ? '🚚 Open Delivery Partner Hub' : '🎛️ Open Studio Workspace'} <span>→</span></button>` : ''}<button class="button button-outline" id="sign-out" style="justify-content:space-between;color:#c62828">Sign Out <span>↗</span></button></div></div></aside>`, false);
+  $('#account-my-orders').addEventListener('click', () => openDashboard(myOrdersTab()));
+  $('#account-orders')?.addEventListener('click', () => openDashboard('orders'));
   $('#account-support')?.addEventListener('click', () => openDashboard('support'));
   $('#account-edit-profile').addEventListener('click', () => openDashboard('account'));
   $('#account-dashboard')?.addEventListener('click', () => openDashboard('overview'));
@@ -1920,7 +1922,7 @@ async function openLiveTracker(orderId) {
         </div>
       `;
       $('#track-invoice-btn')?.addEventListener('click', () => openInvoiceModal(orderId));
-      $('#back-to-orders')?.addEventListener('click', () => openDashboard('orders'));
+      $('#back-to-orders')?.addEventListener('click', () => openDashboard(myOrdersTab()));
       if ((t.status === 'DELIVERED' && !t.returnStatus) || t.status === 'CANCELLED' || t.returnStatus === 'COMPLETED') {
         if (trackPollTimer) { clearInterval(trackPollTimer); trackPollTimer = null; }
       }
@@ -1973,7 +1975,7 @@ function openReturnModal(order) {
       </div>
     </section>
   `, true);
-  $('#ret-cancel-btn')?.addEventListener('click', () => openDashboard('orders'));
+  $('#ret-cancel-btn')?.addEventListener('click', () => openDashboard(myOrdersTab()));
   $('#return-req-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const btn = $('#ret-submit-btn');
@@ -1989,7 +1991,7 @@ function openReturnModal(order) {
         body: JSON.stringify({ type: fd.get('type'), reason }),
       });
       showToast(`🔄 Reverse pickup scheduled for Order #${order.id}!`);
-      openDashboard('orders');
+      openDashboard(myOrdersTab());
     } catch (err) {
       errEl.textContent = err.message;
       btn.disabled = false;
@@ -1997,10 +1999,10 @@ function openReturnModal(order) {
   });
 }
 
-function orderRowsHTML(orders, user) {
-  if (!orders.length) return `<div class="dash-empty">${user.role === 'delivery' ? 'No assigned deliveries, pickups or reverse pickups right now.' : 'No orders found. Place an order to track products live!'}</div>`;
+function orderRowsHTML(orders, user, forceCustomerView = false) {
+  if (!orders.length) return `<div class="dash-empty">${(!forceCustomerView && user.role === 'delivery') ? 'No assigned deliveries, pickups or reverse pickups right now.' : 'No orders found. Place an order to track products live!'}</div>`;
   const canManageOrders = ['manager', 'admin'].includes(user.role);
-  if (user.role === 'delivery') {
+  if (!forceCustomerView && user.role === 'delivery') {
     return orders.map(order => {
       const items = order.items || [];
       const addr = getAddress(order);
@@ -2087,7 +2089,7 @@ function orderRowsHTML(orders, user) {
       </div>`;
     }).join('');
   }
-  if (user.role === 'customer') {
+  if (forceCustomerView || user.role === 'customer') {
     return orders.map(order => {
       const items = order.items || [];
       const addr = getAddress(order);
@@ -2132,17 +2134,17 @@ async function openDashboard(tab = 'overview') {
   const isDelivery = user.role === 'delivery';
   const staff = ['seller', 'manager', 'admin', 'delivery'].includes(user.role);
   const allowed = isDelivery
-    ? ['overview', 'orders', 'account']
+    ? ['overview', 'orders', 'my-orders', 'support', 'account']
     : user.role === 'admin'
-      ? ['overview', 'products', 'orders', 'support', 'people', 'account']
+      ? ['overview', 'products', 'orders', 'my-orders', 'support', 'people', 'account']
       : user.role === 'manager'
-        ? ['overview', 'products', 'orders', 'support', 'account']
+        ? ['overview', 'products', 'orders', 'my-orders', 'support', 'account']
         : user.role === 'seller'
-          ? ['overview', 'products', 'orders', 'account']
+          ? ['overview', 'products', 'orders', 'my-orders', 'support', 'account']
           : ['orders', 'support', 'account'];
   if (!allowed.includes(tab)) tab = allowed[0];
 
-  showOverlay(`<section class="modal wide" role="dialog" aria-modal="true" aria-label="SHOPNEX workspace"><div class="modal-head"><div><div class="modal-kicker">${isDelivery ? 'DELIVERY PARTNER HUB' : staff ? 'SHOPNEX WORKSPACE' : 'MY ACCOUNT'}</div><h2>${staff ? `${roleNames[user.role]} Studio` : 'Orders, Support & Profile'}</h2></div><button class="close-button" aria-label="Close">×</button></div><div class="dashboard"><aside class="dash-sidebar"><div class="dash-user">${userAvatarHTML(user, 42)}<div style="min-width:0"><strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHTML(user.name)}</strong><small>${roleNames[user.role]}</small></div></div><nav class="dash-nav">${allowed.map(view => `<button data-dash-tab="${view}" class="${view === tab ? 'active' : ''}">${view === 'overview' ? '◈ Overview' : view === 'products' ? '▦ Products' : view === 'orders' ? (isDelivery ? '🚚 Deliveries' : '📦 Orders') : view === 'support' ? '🎧 Support' : view === 'people' ? '♙ People' : '👤 Profile'}</button>`).join('')}</nav></aside><div class="dash-content" id="dash-content"><div class="dash-empty">Loading workspace...</div></div></div></section>`, true);
+  showOverlay(`<section class="modal wide" role="dialog" aria-modal="true" aria-label="SHOPNEX workspace"><div class="modal-head"><div><div class="modal-kicker">${isDelivery ? 'DELIVERY PARTNER HUB' : staff ? 'SHOPNEX WORKSPACE' : 'MY ACCOUNT'}</div><h2>${staff ? `${roleNames[user.role]} Studio` : 'Orders, Support & Profile'}</h2></div><button class="close-button" aria-label="Close">×</button></div><div class="dashboard"><aside class="dash-sidebar"><div class="dash-user">${userAvatarHTML(user, 42)}<div style="min-width:0"><strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHTML(user.name)}</strong><small>${roleNames[user.role]}</small></div></div><nav class="dash-nav">${allowed.map(view => `<button data-dash-tab="${view}" class="${view === tab ? 'active' : ''}">${view === 'overview' ? '◈ Overview' : view === 'products' ? '▦ Products' : view === 'my-orders' ? '🛍️ My Purchases' : view === 'orders' ? (isDelivery ? '🚚 Deliveries' : (staff ? '📦 Store Orders' : '📦 Orders')) : view === 'support' ? '🎧 Support' : view === 'people' ? '♙ People' : '👤 Profile'}</button>`).join('')}</nav></aside><div class="dash-content" id="dash-content"><div class="dash-empty">Loading workspace...</div></div></div></section>`, true);
   $$('[data-dash-tab]').forEach(button => button.addEventListener('click', () => openDashboard(button.dataset.dashTab)));
   const content = $('#dash-content');
 
@@ -2150,9 +2152,9 @@ async function openDashboard(tab = 'overview') {
     if (tab === 'overview') {
       const stats = await api('/api/dashboard');
       if (isDelivery) {
-        content.innerHTML = `<h3>Ready for deliveries, ${escapeHTML(user.name.split(' ')[0])}.</h3><p class="dash-subtitle">Your active delivery route, reverse pickups &amp; open pickup summary.</p><div class="metric-grid"><div class="metric-card"><small>Assigned Active</small><strong>${stats.assigned}</strong></div><div class="metric-card"><small>Delivered</small><strong>${stats.delivered}</strong></div><div class="metric-card"><small>Open Pickups</small><strong>${stats.pool}</strong></div><div class="metric-card"><small>Reverse Pickups</small><strong>${stats.reversePickups ?? 0}</strong></div><div class="metric-card"><small>COD to Collect</small><strong>${money(stats.codToCollect)}</strong></div></div><button class="button button-orange" data-jump="orders">Open My Deliveries &amp; Pickups →</button>`;
+        content.innerHTML = `<h3>Ready for deliveries, ${escapeHTML(user.name.split(' ')[0])}.</h3><p class="dash-subtitle">Your active delivery route, reverse pickups &amp; open pickup summary.</p><div class="metric-grid"><div class="metric-card"><small>Assigned Active</small><strong>${stats.assigned}</strong></div><div class="metric-card"><small>Delivered</small><strong>${stats.delivered}</strong></div><div class="metric-card"><small>Open Pickups</small><strong>${stats.pool}</strong></div><div class="metric-card"><small>Reverse Pickups</small><strong>${stats.reversePickups ?? 0}</strong></div><div class="metric-card"><small>COD to Collect</small><strong>${money(stats.codToCollect)}</strong></div></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="button button-orange" data-jump="orders">Open My Deliveries &amp; Pickups →</button><button class="button button-outline" data-jump="my-orders">🛍️ My Personal Orders →</button></div>`;
       } else {
-        content.innerHTML = `<h3>Welcome, ${escapeHTML(user.name.split(' ')[0])}.</h3><p class="dash-subtitle">Real-time store metrics from SQLite.</p><div class="metric-grid"><div class="metric-card"><small>Live Products</small><strong>${stats.products}</strong></div>${user.role === 'seller' ? `<div class="metric-card"><small>Pending Approval</small><strong>${stats.pendingProducts ?? 0}</strong></div>` : ''}<div class="metric-card"><small>Total Orders</small><strong>${stats.orders}</strong></div><div class="metric-card"><small>${user.role === 'seller' ? 'Your Sales' : 'Order Value'}</small><strong>${money(stats.sales)}</strong></div>${['manager', 'admin'].includes(user.role) ? `<div class="metric-card"><small>Open Support</small><strong>${stats.openTickets || 0}</strong></div>` : ''}${user.role === 'admin' ? `<div class="metric-card"><small>Customers</small><strong>${stats.customers}</strong></div>` : ''}</div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="button button-outline" data-jump="products">Manage Products →</button><button class="button button-outline" data-jump="orders">View Orders →</button>${['manager', 'admin'].includes(user.role) ? '<button class="button button-lime" data-jump="support">🎧 Open Support Inbox →</button>' : ''}${user.role === 'admin' ? '<button class="button button-outline" data-jump="people">Manage Users →</button>' : ''}</div>`;
+        content.innerHTML = `<h3>Welcome, ${escapeHTML(user.name.split(' ')[0])}.</h3><p class="dash-subtitle">Real-time store metrics from SQLite.</p><div class="metric-grid"><div class="metric-card"><small>Live Products</small><strong>${stats.products}</strong></div>${user.role === 'seller' ? `<div class="metric-card"><small>Pending Approval</small><strong>${stats.pendingProducts ?? 0}</strong></div>` : ''}<div class="metric-card"><small>Total Orders</small><strong>${stats.orders}</strong></div><div class="metric-card"><small>${user.role === 'seller' ? 'Your Sales' : 'Order Value'}</small><strong>${money(stats.sales)}</strong></div>${['manager', 'admin'].includes(user.role) ? `<div class="metric-card"><small>Open Support</small><strong>${stats.openTickets || 0}</strong></div>` : ''}${user.role === 'admin' ? `<div class="metric-card"><small>Customers</small><strong>${stats.customers}</strong></div>` : ''}</div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="button button-outline" data-jump="products">Manage Products →</button><button class="button button-outline" data-jump="orders">Store Orders →</button><button class="button button-outline" data-jump="my-orders">🛍️ My Purchases →</button>${['manager', 'admin'].includes(user.role) ? '<button class="button button-lime" data-jump="support">🎧 Open Support Inbox →</button>' : ''}${user.role === 'admin' ? '<button class="button button-outline" data-jump="people">Manage Users →</button>' : ''}</div>`;
       }
       $$('[data-jump]', content).forEach(button => button.addEventListener('click', () => openDashboard(button.dataset.jump)));
     } else if (tab === 'products') {
@@ -2176,19 +2178,21 @@ async function openDashboard(tab = 'overview') {
         try { await api(`/api/products/${button.dataset.toggleProduct}/visibility`, { method: 'PATCH', body: JSON.stringify({ active }) }); showToast(active ? 'Product published.' : 'Product hidden.'); openDashboard('products'); loadProducts(); }
         catch (error) { showToast(error.message); }
       }));
-    } else if (tab === 'orders') {
-      let allOrders = (await api('/api/orders')).orders || [];
+    } else if (tab === 'orders' || tab === 'my-orders') {
+      const isMyPurchases = tab === 'my-orders' || user.role === 'customer';
+      const ordersApiUrl = isMyPurchases ? '/api/orders?mine=1' : '/api/orders';
+      let allOrders = (await api(ordersApiUrl)).orders || [];
       let filterText = '';
       content.innerHTML = `
         <div class="dash-toolbar">
           <div>
-            <h3>${isDelivery ? 'My Deliveries & Live Location Updater' : staff ? 'Order Management' : 'My Orders & Live Product Tracking'}</h3>
-            <p class="dash-subtitle" style="margin:3px 0 0">${isDelivery ? 'Select any customer order / Product ID and push live location updates directly.' : staff ? 'Update fulfillment progress.' : 'Track where your product has reached in real time.'}</p>
+            <h3>${isMyPurchases ? 'My Orders & Live Product Tracking' : (isDelivery ? 'My Deliveries & Live Location Updater' : 'Store Order Management')}</h3>
+            <p class="dash-subtitle" style="margin:3px 0 0">${isMyPurchases ? 'Track everything you ordered on SHOPNEX in real time, download Invoice PDF, or request returns.' : (isDelivery ? 'Select any customer order / Product ID and push live location updates directly.' : 'Update customer fulfillment progress.')}</p>
           </div>
-          ${user.role === 'customer' ? '<span class="live-badge-mini"><span class="live-pulse-dot"></span> Auto-Syncing Live</span>' : ''}
+          ${isMyPurchases ? '<span class="live-badge-mini"><span class="live-pulse-dot"></span> Auto-Syncing Live</span>' : ''}
         </div>
         <div class="orders-search-bar">
-          <input id="orders-filter-input" type="search" placeholder="${isDelivery ? 'Search by Order ID (#5), Product ID (#3), product name or customer...' : 'Filter by Order ID, Product ID (#3) or product name...'}" />
+          <input id="orders-filter-input" type="search" placeholder="${(!isMyPurchases && isDelivery) ? 'Search by Order ID (#5), Product ID (#3), product name or customer...' : 'Filter by Order ID, Product ID (#3) or product name...'}" />
         </div>
         <div id="orders-list-mount"></div>
       `;
@@ -2367,7 +2371,7 @@ async function openDashboard(tab = 'overview') {
           catch (error) { select.value = previous; showToast(error.message); }
         }));
         $$('[data-cancel-order]', mount).forEach(btn => btn.addEventListener('click', async () => {
-          try { await api(`/api/orders/${btn.dataset.cancelOrder}/cancel`, { method: 'POST' }); showToast('Order cancelled & stock restored.'); allOrders = (await api('/api/orders')).orders || []; renderOrderMount(); loadProducts(); }
+          try { await api(`/api/orders/${btn.dataset.cancelOrder}/cancel`, { method: 'POST' }); showToast('Order cancelled & stock restored.'); allOrders = (await api(ordersApiUrl)).orders || []; renderOrderMount(); loadProducts(); }
           catch (err) { showToast(err.message); }
         }));
       };
@@ -2382,7 +2386,7 @@ async function openDashboard(tab = 'overview') {
           const hay = `${o.id} ${o.status} ${o.return_status || ''} ${o.customer_name || ''} ${addr.name || ''} ${addr.city || ''} ${itemsStr}`.toLowerCase();
           return hay.includes(q);
         });
-        mount.innerHTML = orderRowsHTML(filtered, user);
+        mount.innerHTML = orderRowsHTML(filtered, user, isMyPurchases);
         bindOrderActions(mount);
       };
 
@@ -2392,14 +2396,14 @@ async function openDashboard(tab = 'overview') {
         renderOrderMount();
       });
 
-      if (user.role === 'customer' && allOrders.some(o => !['DELIVERED', 'CANCELLED'].includes(o.status) || (o.return_status && o.return_status !== 'COMPLETED'))) {
+      if (isMyPurchases && allOrders.some(o => !['DELIVERED', 'CANCELLED'].includes(o.status) || (o.return_status && o.return_status !== 'COMPLETED'))) {
         ordersPollTimer = setInterval(async () => {
           const mount = $('#orders-list-mount');
           if (!mount) { clearInterval(ordersPollTimer); ordersPollTimer = null; return; }
           const activeEl = document.activeElement;
           if (activeEl && activeEl.id === 'orders-filter-input') return;
           try {
-            allOrders = (await api('/api/orders')).orders || [];
+            allOrders = (await api(ordersApiUrl)).orders || [];
             renderOrderMount();
           } catch {}
         }, 4500);
@@ -2825,7 +2829,7 @@ function bindStaticEvents() {
   $('#account-button').addEventListener('click', openAccount);
   $('#hero-login-cta')?.addEventListener('click', () => state.user ? openAccount() : openAuth('login'));
   $('#footer-login')?.addEventListener('click', () => openAuth('login'));
-  $('#orders-shortcut')?.addEventListener('click', () => state.user ? openDashboard('orders') : openAuth('login'));
+  $('#orders-shortcut')?.addEventListener('click', () => state.user ? openDashboard(myOrdersTab()) : openAuth('login'));
   $('#header-pincode-btn')?.addEventListener('click', openPincodeModal);
   $('#supercoin-chip')?.addEventListener('click', () => showToast(`🪙 You have ${state.superCoins} SuperCoins! Post reviews or place orders to earn more.`));
   $('#wishlist-button').addEventListener('click', openWishlist);
@@ -2838,7 +2842,7 @@ function bindStaticEvents() {
   $('#mob-nav-home')?.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
   $('#mob-nav-cats')?.addEventListener('click', () => $('#deals').scrollIntoView({ behavior: 'smooth' }));
   $('#mob-nav-cart')?.addEventListener('click', openCart);
-  $('#mob-nav-orders')?.addEventListener('click', () => state.user ? openDashboard('orders') : openAuth('login'));
+  $('#mob-nav-orders')?.addEventListener('click', () => state.user ? openDashboard(myOrdersTab()) : openAuth('login'));
   $('#mob-nav-account')?.addEventListener('click', openAccount);
   $('#install-app-btn')?.addEventListener('click', async () => {
     const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
@@ -3029,7 +3033,7 @@ function initShoppingAssistant() {
       $$('[data-ai-ar]', msgs).forEach(b => b.onclick = () => openProduct(Number(b.dataset.aiAr), 'ar'));
       $$('[data-ai-add]', msgs).forEach(b => b.onclick = () => addToCart(Number(b.dataset.aiAdd)));
       $$('[data-ai-act]', msgs).forEach(b => b.onclick = () => {
-        if (b.dataset.aiAct === 'orders') state.user ? openDashboard('orders') : openAuth('login');
+        if (b.dataset.aiAct === 'orders') state.user ? openDashboard(myOrdersTab()) : openAuth('login');
         if (b.dataset.aiAct === 'support') state.user ? openDashboard('support') : openAuth('login');
       });
     } catch (err) {

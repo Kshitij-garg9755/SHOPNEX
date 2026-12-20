@@ -1820,8 +1820,13 @@ async function api(req, res, url) {
   }
   if (path === '/api/orders' && method === 'GET') {
     if (!user) return fail(res, 401, 'Sign in to view orders.');
+    const mineOnly = url.searchParams.get('mine') === '1';
     let rows;
-    if (['admin', 'manager'].includes(user.role)) {
+    if (mineOnly) {
+      rows = db.prepare(`SELECT o.*,dp.name AS delivery_partner_name,dp.phone AS delivery_partner_phone,dp.avatar AS delivery_partner_avatar,rp.name AS return_partner_name
+        FROM orders o LEFT JOIN users dp ON dp.id=o.delivery_partner_id LEFT JOIN users rp ON rp.id=o.return_partner_id
+        WHERE o.user_id=? ORDER BY o.created_at DESC LIMIT 50`).all(user.id);
+    } else if (['admin', 'manager'].includes(user.role)) {
       rows = db.prepare(`SELECT o.*,u.name AS customer_name,u.email AS customer_email,u.phone AS customer_phone,
         dp.name AS delivery_partner_name,dp.phone AS delivery_partner_phone,rp.name AS return_partner_name
         FROM orders o JOIN users u ON u.id=o.user_id
@@ -1859,7 +1864,7 @@ async function api(req, res, url) {
       };
       return out;
     };
-    const visibleRows = user.role === 'seller'
+    const visibleRows = (!mineOnly && user.role === 'seller')
       ? rows.map(order => ({ ...sanitizeOrderRow(order), items: items.all(order.id).filter(item => item.seller_id === user.id) }))
       : rows.map(order => ({ ...sanitizeOrderRow(order), items: items.all(order.id) }));
     const deliveryPartners = ['admin', 'manager'].includes(user.role)
