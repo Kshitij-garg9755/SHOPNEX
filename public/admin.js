@@ -1,4 +1,5 @@
 import { mount3DViewer, MODEL_3D_GROUPS } from '/engine3d.js?v=20261220-gallery';
+import { mountRealMap } from '/realmap.js?v=20261220-realmap';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -1154,19 +1155,23 @@ function openFulfillmentModal(orderId, currentRef, currentUrl, content) {
 async function openAdminLiveMapModal(orderId, content) {
   let simTimer = null;
   let pollTimer = null;
+  let mapCtrl = null;
+  let layoutReady = false;
+  let lastRouteKey = '';
 
   const stopTimers = () => {
     if (simTimer) { clearInterval(simTimer); simTimer = null; }
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    if (mapCtrl) { mapCtrl.destroy(); mapCtrl = null; }
   };
 
   openModal(`
     <div class="modal-head">
-      <h2>Live GPS Tracking — Order #${orderId}</h2>
+      <h2>Real Street GPS Tracking — Order #${orderId}</h2>
       <button class="close-btn" aria-label="Close">×</button>
     </div>
     <div class="modal-body" id="adm-map-body">
-      <div>Loading live coordinates...</div>
+      <div>Loading real street map...</div>
     </div>
   `, true);
 
@@ -1177,53 +1182,63 @@ async function openAdminLiveMapModal(orderId, content) {
     const body = $('#adm-map-body');
     if (!body) { stopTimers(); return; }
     const t = await api(`/api/orders/${orderId}/tracking`);
-    const minLat = Math.min(t.hubLat, t.destLat, t.dpLat) - 0.012;
-    const maxLat = Math.max(t.hubLat, t.destLat, t.dpLat) + 0.012;
-    const minLng = Math.min(t.hubLng, t.destLng, t.dpLng) - 0.015;
-    const maxLng = Math.max(t.hubLng, t.destLng, t.dpLng) + 0.015;
-    const px = (lng) => Math.max(46, Math.min(554, 46 + ((lng - minLng) / Math.max(0.0001, maxLng - minLng)) * 508));
-    const py = (lat) => Math.max(36, Math.min(204, 204 - ((lat - minLat) / Math.max(0.0001, maxLat - minLat)) * 168));
-    const hx = px(t.hubLng), hy = py(t.hubLat), dx = px(t.destLng), dy = py(t.destLat), rx = px(t.dpLng), ry = py(t.dpLat);
-
-    body.innerHTML = `
-      <div class="live-map-box">
-        <svg viewBox="0 0 600 240" width="100%" height="100%">
-          <line x1="${hx}" y1="${hy}" x2="${dx}" y2="${dy}" stroke="rgba(255,255,255,0.22)" stroke-width="4" stroke-dasharray="7 6"/>
-          <line x1="${hx}" y1="${hy}" x2="${rx}" y2="${ry}" stroke="#d9fb61" stroke-width="4.5" stroke-linecap="round"/>
-          <g transform="translate(${hx},${hy})"><circle r="11" fill="#1e3a8a" stroke="#93c5fd" stroke-width="2"/><text text-anchor="middle" dy="4" font-size="11">🏢</text></g>
-          <g transform="translate(${dx},${dy})"><circle r="11" fill="#14532d" stroke="#86efac" stroke-width="2"/><text text-anchor="middle" dy="4" font-size="11">🏠</text></g>
-          <g transform="translate(${rx},${ry})"><circle r="13" fill="#2874f0" stroke="#d9fb61" stroke-width="2.5"/><text text-anchor="middle" dy="4.5" font-size="13">🛵</text></g>
-        </svg>
-      </div>
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px">
-        <div>
-          <strong>📍 ${esc(t.locationLabel)}</strong>
-          <div style="font-size:11px;color:var(--muted)">Status: ${esc(t.status)} · ETA: ~${t.etaMins} mins · GPS: ${Number(t.dpLat).toFixed(4)}, ${Number(t.dpLng).toFixed(4)}</div>
+    if (!layoutReady) {
+      layoutReady = true;
+      body.innerHTML = `
+        <div id="adm-real-map"></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px">
+          <div>
+            <strong id="adm-map-lbl">📍 ${esc(t.locationLabel)}</strong>
+            <div id="adm-map-sub" style="font-size:11px;color:var(--muted)">Status: ${esc(t.status)} · ETA: ~${t.etaMins} mins · ${t.custGpsShared ? 'Customer Live GPS ✓' : 'PIN Approx'}</div>
+          </div>
+          <div style="display:flex;gap:7px;flex-wrap:wrap">
+            ${!['DELIVERED', 'CANCELLED'].includes(t.status) ? `<button class="btn btn-primary btn-sm" id="adm-sim-rider">${simTimer ? '🚗 Simulating...' : '🚗 Simulate Rider Movement'}</button>` : ''}
+            <a class="btn btn-outline btn-sm" id="adm-gmap-link" href="https://www.google.com/maps/dir/?api=1&destination=${t.destLat},${t.destLng}" target="_blank" rel="noopener">🧭 Google Maps ↗</a>
+          </div>
         </div>
-        ${!['DELIVERED', 'CANCELLED'].includes(t.status) ? `<button class="btn btn-primary btn-sm" id="adm-sim-rider" ${simTimer ? 'disabled' : ''}>${simTimer ? '🚗 Simulating...' : '🚗 Simulate Rider Movement'}</button>` : ''}
-      </div>
-    `;
-    $('#adm-sim-rider')?.addEventListener('click', () => {
-      if (simTimer) return;
-      let step = 0;
-      const labels = ['Dispatched from Hub', 'On Main Road', 'Near Sector Cross', 'Entering Delivery Area', 'At Customer Gate'];
-      simTimer = setInterval(async () => {
-        step++;
-        const ratio = Math.min(1, step / labels.length);
-        const lat = Number((t.hubLat + (t.destLat - t.hubLat) * ratio).toFixed(5));
-        const lng = Number((t.hubLng + (t.destLng - t.hubLng) * ratio).toFixed(5));
-        try {
-          await api(`/api/orders/${orderId}/location`, { method: 'POST', body: JSON.stringify({ lat, lng, label: labels[step - 1], etaMins: Math.max(1, Math.round((1 - ratio) * 20)) }) });
-          if (step >= labels.length) {
-            clearInterval(simTimer); simTimer = null;
-            showToast('Simulation finished!');
-            renderOrdersTab(content);
-          }
-          await renderMap();
-        } catch { clearInterval(simTimer); simTimer = null; }
-      }, 1500);
-      renderMap();
+      `;
+      mapCtrl = mountRealMap($('#adm-real-map', body), {
+        hubLat: t.hubLat, hubLng: t.hubLng, hubLabel: t.hubLabel,
+        destLat: t.destLat, destLng: t.destLng, custGpsShared: t.custGpsShared,
+        dpLat: t.dpLat, dpLng: t.dpLng, dpLabel: t.deliveryPartnerName || 'Delivery Boy',
+      });
+      $('#adm-sim-rider', body)?.addEventListener('click', () => {
+        if (simTimer) return;
+        let step = 0;
+        const labels = ['Dispatched from Hub', 'On Main Road', 'Near Sector Cross', 'Entering Delivery Area', 'At Customer Gate'];
+        simTimer = setInterval(async () => {
+          step++;
+          const ratio = Math.min(1, step / labels.length);
+          const lat = Number((t.hubLat + (t.destLat - t.hubLat) * ratio).toFixed(5));
+          const lng = Number((t.hubLng + (t.destLng - t.hubLng) * ratio).toFixed(5));
+          try {
+            await api(`/api/orders/${orderId}/location`, { method: 'POST', body: JSON.stringify({ lat, lng, label: labels[step - 1], autoEta: true }) });
+            if (step >= labels.length) {
+              clearInterval(simTimer); simTimer = null;
+              showToast('Simulation finished!');
+              renderOrdersTab(content);
+            }
+            await renderMap();
+          } catch { clearInterval(simTimer); simTimer = null; }
+        }, 1500);
+      });
+    }
+    const lblEl = $('#adm-map-lbl', body);
+    const subEl = $('#adm-map-sub', body);
+    if (lblEl) lblEl.textContent = `📍 ${t.locationLabel}`;
+    if (subEl) subEl.textContent = `Status: ${t.status} · ${t.distanceKm !== null && t.distanceKm !== undefined ? `${t.distanceKm} km · ` : ''}ETA: ~${t.etaMins} mins · ${t.custGpsShared ? 'Customer Live GPS ✓' : 'PIN Approx'}`;
+    mapCtrl?.update({
+      hubLat: t.hubLat, hubLng: t.hubLng, destLat: t.destLat, destLng: t.destLng,
+      custGpsShared: t.custGpsShared, dpLat: t.dpLat, dpLng: t.dpLng,
     });
+    const rKey = `${Number(t.dpLat).toFixed(4)},${Number(t.dpLng).toFixed(4)}->${Number(t.destLat).toFixed(4)},${Number(t.destLng).toFixed(4)}`;
+    if (rKey !== lastRouteKey) {
+      lastRouteKey = rKey;
+      try {
+        const route = await api(`/api/orders/${orderId}/route`);
+        if (Array.isArray(route.points) && route.points.length >= 2) mapCtrl?.update({ routePoints: route.points });
+      } catch {}
+    }
   }
 
   await renderMap();

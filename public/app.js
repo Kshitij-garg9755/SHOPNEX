@@ -1,5 +1,6 @@
 import { mount3DViewer, MODEL_3D_GROUPS } from '/engine3d.js?v=20261220-gallery';
 import { renderQrSvg } from '/qr.js';
+import { mountRealMap } from '/realmap.js?v=20261220-realmap';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -50,6 +51,8 @@ let ordersPollTimer = null;
 let supportPollTimer = null;
 let simRouteTimer = null;
 let geoWatchId = null;
+let custGeoWatchId = null;
+let realMapCtrl = null;
 let deferredInstallPrompt = null;
 let heroViewer = null;
 let modalViewer = null;
@@ -639,6 +642,8 @@ function closeOverlay(clearHtml = true) {
   if (supportPollTimer) { clearInterval(supportPollTimer); supportPollTimer = null; }
   if (simRouteTimer) { clearInterval(simRouteTimer); simRouteTimer = null; }
   if (geoWatchId !== null && navigator.geolocation) { navigator.geolocation.clearWatch(geoWatchId); geoWatchId = null; }
+  if (custGeoWatchId !== null && navigator.geolocation) { navigator.geolocation.clearWatch(custGeoWatchId); custGeoWatchId = null; }
+  if (realMapCtrl) { realMapCtrl.destroy(); realMapCtrl = null; }
   stopArCamera();
   if (modalViewer) { modalViewer.destroy(); modalViewer = null; }
   if (authViewer) { authViewer.destroy(); authViewer = null; }
@@ -1138,6 +1143,9 @@ async function openCheckout(rows, subtotal) {
   let couponDiscount = 0;
   let useCoins = false;
   let useCashWallet = Number(state.user?.walletBalance || 0) > 0;
+  let checkoutLat = null;
+  let checkoutLng = null;
+  let checkoutGpsLabel = '';
   const coinsBal = Math.max(0, Number(state.user?.superCoins ?? state.superCoins ?? 0));
   const cashWalletBal = Math.max(0, Number(state.user?.walletBalance ?? 0));
 
@@ -1162,6 +1170,13 @@ async function openCheckout(rows, subtotal) {
           <div class="form-field"><label for="ship-phone">Mobile number</label><input id="ship-phone" name="phone" type="tel" required maxlength="30" placeholder="10-digit mobile" value="${escapeHTML(state.user?.phone || '')}" /></div>
         </div>
         <div class="form-field"><label for="ship-address">House / Street / Locality</label><input id="ship-address" name="line1" required maxlength="180" placeholder="Flat no., building, street, landmark" value="${escapeHTML(state.user?.address?.line1 || '')}" /></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 11px;border-radius:9px;background:#f0fdf4;border:1px solid #bbf7d0">
+          <div style="font-size:11px;color:#14532d">
+            <strong>📍 Exact Delivery GPS Location (Recommended):</strong>
+            <span id="checkout-gps-status">Optional — Share your live GPS so Delivery Boy finds you on real map</span>
+          </div>
+          <button type="button" class="button button-outline" id="checkout-gps-btn" style="min-height:32px;padding:0 11px;font-size:11px;border-color:#22c55e;color:#15803d">📡 Use My Current GPS</button>
+        </div>
         <div class="form-grid">
           <div class="form-field"><label for="ship-city">City</label><input id="ship-city" name="city" required maxlength="80" value="${escapeHTML(state.user?.address?.city || state.pincode.city.split('/')[0].trim())}" /></div>
           <div class="form-field"><label for="ship-state">State</label><input id="ship-state" name="state" required maxlength="80" placeholder="e.g. Madhya Pradesh" value="${escapeHTML(state.user?.address?.state || '')}" /></div>
@@ -1255,6 +1270,30 @@ async function openCheckout(rows, subtotal) {
     useCashWallet = Boolean(e.target.checked);
     refreshSummary();
   });
+  $('#checkout-gps-btn')?.addEventListener('click', () => {
+    if (!navigator.geolocation) return showToast('Browser GPS unavailable on this device.');
+    const btn = $('#checkout-gps-btn');
+    const st = $('#checkout-gps-status');
+    btn.disabled = true;
+    btn.textContent = 'Detecting GPS...';
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        checkoutLat = Number(pos.coords.latitude.toFixed(6));
+        checkoutLng = Number(pos.coords.longitude.toFixed(6));
+        checkoutGpsLabel = `Live Checkout GPS (${checkoutLat.toFixed(4)}, ${checkoutLng.toFixed(4)})`;
+        if (st) st.textContent = `✓ Attached exact GPS (${checkoutLat.toFixed(4)}, ${checkoutLng.toFixed(4)})`;
+        btn.textContent = '✓ GPS Attached';
+        btn.disabled = false;
+        showToast('📍 Exact GPS attached for your Delivery Partner!');
+      },
+      () => {
+        btn.disabled = false;
+        btn.textContent = '📡 Retry Current GPS';
+        showToast('Location permission denied — you can share or pin location after placing order.');
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  });
 
   $('#apply-coupon').addEventListener('click', () => {
     const raw = $('#coupon-input').value.trim().toUpperCase();
@@ -1280,6 +1319,7 @@ async function openCheckout(rows, subtotal) {
         couponCode,
         redeemCoins: t.coinsUsed,
         useWallet: t.walletUsed,
+        ...(Number.isFinite(checkoutLat) && Number.isFinite(checkoutLng) ? { customerLat: checkoutLat, customerLng: checkoutLng, customerLocLabel: checkoutGpsLabel } : {}),
         items: rows.map(row => ({ id: row.product.id, quantity: row.quantity })),
       }),
     });
@@ -1968,109 +2008,300 @@ async function openLiveTracker(orderId) {
   showOverlay(`
     <section class="modal wide" role="dialog" aria-modal="true" aria-label="Live order tracking">
       <div class="modal-head">
-        <div><div class="modal-kicker">REAL-TIME GPS &amp; ROUTE TRACKING</div><h2>Live Order #${orderId}</h2></div>
+        <div><div class="modal-kicker">REAL STREET MAP &amp; TWO-WAY LIVE GPS</div><h2>Live Order #${orderId}</h2></div>
         <button class="close-button" aria-label="Close">×</button>
       </div>
       <div class="modal-body" id="live-track-body">
-        <div class="dash-empty">Connecting to live delivery feed...</div>
+        <div class="dash-empty">Loading real street map &amp; GPS feed...</div>
       </div>
     </section>
   `, true);
+
+  let layoutReady = false;
+  let lastRouteKey = '';
+  let routePoints = null;
+  let routeDistKm = null;
+
+  const formatPing = (val) => {
+    const raw = String(val || '');
+    const normalized = raw.includes('T') ? raw : `${raw.replace(' ', 'T')}Z`;
+    const d = new Date(normalized);
+    return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  };
+
+  async function syncRoute(t) {
+    const rKey = `${Number(t.dpLat).toFixed(4)},${Number(t.dpLng).toFixed(4)}->${Number(t.destLat).toFixed(4)},${Number(t.destLng).toFixed(4)}`;
+    if (rKey === lastRouteKey && routePoints) return;
+    lastRouteKey = rKey;
+    try {
+      const route = await api(`/api/orders/${orderId}/route`);
+      if (Array.isArray(route.points) && route.points.length >= 2) {
+        routePoints = route.points;
+        routeDistKm = route.distanceKm ?? t.distanceKm;
+        realMapCtrl?.update({ routePoints });
+      }
+    } catch {}
+  }
 
   async function refreshTrack() {
     try {
       const t = await api(`/api/orders/${orderId}/tracking`);
       const body = $('#live-track-body');
       if (!body) return;
+      const isActiveOrder = t.status !== 'DELIVERED' && t.status !== 'CANCELLED';
+      const isViewerRiderOrStaff = ['delivery', 'manager', 'admin'].includes(state.user?.role);
+      const navUrl = `https://www.google.com/maps/dir/?api=1&destination=${t.destLat},${t.destLng}`;
       const gmap = `https://www.google.com/maps?q=${t.dpLat},${t.dpLng}`;
-      const formatPing = (val) => {
-        const raw = String(val || '');
-        const normalized = raw.includes('T') ? raw : `${raw.replace(' ', 'T')}Z`;
-        const d = new Date(normalized);
-        return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      };
       const pingTime = formatPing(t.updatedAt);
-      const trackedItems = (t.items || []).map(item => `
-        <div class="track-item-chip">
-          <img src="${escapeHTML(item.image)}" alt="" />
-          <div>
-            <strong>${escapeHTML(item.title)}</strong>
-            <small>Product ID: #${item.product_id} · Qty: ${item.quantity}</small>
-          </div>
-        </div>
-      `).join('');
-      const timelineHTML = (t.events || []).length
-        ? `<div class="track-timeline">
-            <div class="track-timeline-head">LIVE LOCATION HISTORY (${t.events.length})</div>
-            ${t.events.map((ev, idx) => `
-              <div class="track-ev ${idx === 0 ? 'latest' : ''}">
-                <span class="track-ev-dot"></span>
-                <div class="track-ev-copy">
-                  <strong>${escapeHTML(ev.location_label || ev.status)}</strong>
-                  <small>${ev.status ? `${escapeHTML(ev.status)} · ` : ''}${formatPing(ev.created_at)}${ev.updated_by ? ` · by ${escapeHTML(ev.updated_by)}` : ''}${ev.note ? ` · "${escapeHTML(ev.note)}"` : ''}</small>
-                </div>
-              </div>
-            `).join('')}
-          </div>`
-        : '';
-      body.innerHTML = `
-        ${trackedItems ? `<div class="track-items-strip">${trackedItems}</div>` : ''}
-        <div class="live-map-card">
-          <div class="live-map-header">
-            <div class="live-pulse-pill"><span class="live-pulse-dot"></span> ${t.status === 'DELIVERED' ? 'DELIVERED AT DOORSTEP' : `LIVE · AUTO-UPDATING (${escapeHTML(t.status)})`}</div>
-            <div style="font-size:11.5px;color:#dbe7ff">
-              ${t.status === 'DELIVERED' ? 'Arrived!' : `ETA: <strong style="color:var(--lime)">~${t.etaMins} mins</strong>`} · Last ping: ${escapeHTML(pingTime)}
-            </div>
-          </div>
-          <div class="live-map-svg-wrap">${buildRouteSvg(t)}</div>
-          <div class="live-telemetry-grid">
-            <div class="live-telemetry-box">
-              <small>CURRENT PRODUCT LOCATION</small>
-              <strong>📍 ${escapeHTML(t.locationLabel)}</strong>
-            </div>
-            <div class="live-telemetry-box">
-              <small>DELIVERY PARTNER</small>
-              <strong>${t.deliveryPartnerName ? `🚚 ${escapeHTML(t.deliveryPartnerName)}${t.deliveryPartnerPhone ? ` · <a href="tel:${escapeHTML(t.deliveryPartnerPhone)}" style="color:var(--lime);text-decoration:underline">${escapeHTML(t.deliveryPartnerPhone)}</a>` : ''}` : 'Awaiting rider pickup...'}</strong>
-            </div>
-            <div class="live-telemetry-box">
-              <small>LIVE GPS COORDINATES</small>
-              <strong>${Number(t.dpLat).toFixed(4)}, ${Number(t.dpLng).toFixed(4)} <a href="${gmap}" target="_blank" rel="noopener" style="color:var(--lime);margin-left:6px;text-decoration:underline;font-size:11px">Map ↗</a></strong>
-            </div>
-          </div>
-        </div>
-        ${t.deliveryOtpActive && t.status !== 'DELIVERED' ? `
-          <div class="cust-otp-alert">
+
+      if (!layoutReady) {
+        layoutReady = true;
+        const trackedItems = (t.items || []).map(item => `
+          <div class="track-item-chip">
+            <img src="${escapeHTML(item.image)}" alt="" referrerpolicy="no-referrer" />
             <div>
-              <strong>🔐 Delivery OTP Sent to Your Gmail!</strong>
-              <div style="font-size:11px;margin-top:2px;color:#14532d">Check your Gmail Inbox (${escapeHTML(state.user?.email || '')}) for your 6-digit Delivery OTP. Share it with your Delivery Partner only after receiving your package.</div>
-              ${t.deliveryOtpPreview ? `<div style="margin-top:5px;font-size:12px"><strong>App Backup OTP:</strong> <code style="font-size:14px;font-weight:800;letter-spacing:2px;color:#111">${escapeHTML(t.deliveryOtpPreview)}</code></div>` : ''}
+              <strong>${escapeHTML(item.title)}</strong>
+              <small>Product ID: #${item.product_id} · Qty: ${item.quantity}</small>
             </div>
           </div>
-        ` : ''}
-        ${t.returnStatus ? `
-          <div class="cust-return-banner">
-            <strong>🔁 ${escapeHTML(t.returnType || 'RETURN')} STATUS: ${escapeHTML(t.returnStatus.replace(/_/g, ' '))}</strong>
-            <div style="font-size:11px;margin-top:3px">Reason: ${escapeHTML(t.returnReason || 'Requested by customer')}${t.returnPartnerName ? ` · Pickup Partner: <strong>${escapeHTML(t.returnPartnerName)}</strong>` : ' · Assigning nearest pickup boy'}</div>
+        `).join('');
+
+        body.innerHTML = `
+          ${trackedItems ? `<div class="track-items-strip">${trackedItems}</div>` : ''}
+          <div class="live-map-card">
+            <div class="live-map-header">
+              <div class="live-pulse-pill"><span class="live-pulse-dot"></span> <span id="lt-status-label">LIVE · AUTO-UPDATING</span></div>
+              <div style="font-size:11.5px;color:#dbe7ff" id="lt-eta-text">Connecting...</div>
+            </div>
+            <div id="live-real-map" style="padding:10px 10px 0"></div>
+            <div class="live-telemetry-grid" id="lt-telemetry"></div>
           </div>
-        ` : ''}
-        ${timelineHTML}
-        <div style="margin-top:14px">${orderStepperHTML(t.status)}</div>
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px">
-          <span style="font-size:11.5px;color:var(--muted)">Delivering to: <strong>${escapeHTML([t.address?.name, t.address?.line1, t.address?.city, t.address?.pincode].filter(Boolean).join(', '))}</strong></span>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button class="button button-blue" id="track-invoice-btn" style="min-height:34px">🧾 Invoice PDF</button>
-            <button class="button button-outline" id="back-to-orders" style="min-height:34px">← Back to Orders</button>
+          ${isActiveOrder ? `
+            <div class="live-share-bar">
+              <div style="font-size:11.5px;color:#0c4a6e">
+                <strong>📡 Real Two-Way Live GPS:</strong>
+                <span id="lt-gps-hint">${t.custGpsShared ? `Customer shared live GPS ✓ (${Number(t.destLat).toFixed(4)}, ${Number(t.destLng).toFixed(4)})` : 'Customer can send exact live location or drop a pin on the map above.'}</span>
+              </div>
+              <div style="display:flex;gap:7px;flex-wrap:wrap">
+                <button type="button" class="button button-blue" id="lt-cust-gps-btn" style="min-height:33px;padding:0 12px;font-size:11px">${custGeoWatchId !== null ? '📍 Stop Sharing My GPS' : '📍 Send My Current Location'}</button>
+                <button type="button" class="button button-outline" id="lt-pick-pin-btn" style="min-height:33px;padding:0 12px;font-size:11px">📌 Drop Pin on Map</button>
+                ${isViewerRiderOrStaff ? `<button type="button" class="button button-lime" id="lt-dp-gps-btn" style="min-height:33px;padding:0 12px;font-size:11px">${geoWatchId !== null ? '📡 Stop Rider GPS' : '📡 Share Rider Live GPS'}</button>` : ''}
+                ${isViewerRiderOrStaff ? `<a class="button button-outline" id="lt-nav-cust" href="${navUrl}" target="_blank" rel="noopener" style="min-height:33px;padding:0 12px;font-size:11px">🧭 Navigate to Customer ↗</a>` : ''}
+              </div>
+            </div>
+          ` : ''}
+          <div id="lt-alerts-wrap"></div>
+          <div id="lt-timeline-wrap"></div>
+          <div id="lt-stepper-wrap" style="margin-top:14px"></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px">
+            <span style="font-size:11.5px;color:var(--muted)">Delivering to: <strong>${escapeHTML([t.address?.name, t.address?.line1, t.address?.city, t.address?.pincode].filter(Boolean).join(', '))}</strong></span>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="button button-blue" id="track-invoice-btn" style="min-height:34px">🧾 Invoice PDF</button>
+              <button class="button button-outline" id="back-to-orders" style="min-height:34px">← Back to Orders</button>
+            </div>
           </div>
-        </div>
-      `;
-      $('#track-invoice-btn')?.addEventListener('click', () => openInvoiceModal(orderId));
-      $('#back-to-orders')?.addEventListener('click', () => openDashboard(myOrdersTab()));
+        `;
+
+        const mapHost = $('#live-real-map', body);
+        realMapCtrl = mountRealMap(mapHost, {
+          hubLat: t.hubLat, hubLng: t.hubLng, hubLabel: t.hubLabel,
+          destLat: t.destLat, destLng: t.destLng, destLabel: t.custLocLabel || 'Customer', custGpsShared: t.custGpsShared,
+          dpLat: t.dpLat, dpLng: t.dpLng, dpLabel: t.deliveryPartnerName || 'Delivery Partner',
+          onPick: async (lat, lng) => {
+            try {
+              const res = await api(`/api/orders/${orderId}/customer-location`, {
+                method: 'POST',
+                body: JSON.stringify({ lat, lng, label: `Pinned on Map (${lat.toFixed(4)}, ${lng.toFixed(4)})` }),
+              });
+              showToast('🏠 Exact pinned location sent to Delivery Partner!');
+              lastRouteKey = '';
+              await refreshTrack();
+              if (res.destLat) realMapCtrl?.focusPoint(res.destLat, res.destLng, 15);
+            } catch (err) { showToast(err.message); }
+          },
+        });
+
+        $('#lt-pick-pin-btn', body)?.addEventListener('click', () => {
+          realMapCtrl?.setPickMode(true);
+          showToast('📌 Map par zoom karke apne exact ghar / gate par tap karein!');
+        });
+
+        $('#lt-cust-gps-btn', body)?.addEventListener('click', () => {
+          const btn = $('#lt-cust-gps-btn', body);
+          if (!navigator.geolocation) return showToast('Device GPS unavailable — click Drop Pin on Map instead.');
+          if (custGeoWatchId !== null) {
+            navigator.geolocation.clearWatch(custGeoWatchId);
+            custGeoWatchId = null;
+            if (btn) btn.textContent = '📍 Send My Current Location';
+            return showToast('Stopped live customer location sharing.');
+          }
+          showToast('📡 Detecting & sharing your live GPS with Delivery Partner...');
+          if (btn) btn.textContent = '📍 Live Sharing On (Stop)';
+          let firstFix = true;
+          custGeoWatchId = navigator.geolocation.watchPosition(
+            async (pos) => {
+              try {
+                const lat = pos.coords.latitude;
+                const lng = pos.coords.longitude;
+                await api(`/api/orders/${orderId}/customer-location`, {
+                  method: 'POST',
+                  body: JSON.stringify({ lat, lng, label: `Customer Live GPS (±${Math.round(pos.coords.accuracy || 15)}m)` }),
+                });
+                if (firstFix) {
+                  firstFix = false;
+                  realMapCtrl?.focusPoint(lat, lng, 15);
+                  showToast('🏠 Your real GPS sent to Delivery Boy!');
+                }
+                lastRouteKey = '';
+                refreshTrack();
+              } catch {}
+            },
+            () => {
+              if (custGeoWatchId !== null) navigator.geolocation.clearWatch(custGeoWatchId);
+              custGeoWatchId = null;
+              if (btn) btn.textContent = '📍 Send My Current Location';
+              showToast('GPS blocked/unavailable — tap "📌 Drop Pin on Map" to pick exact street location.');
+            },
+            { enableHighAccuracy: true, maximumAge: 4000, timeout: 12000 }
+          );
+        });
+
+        $('#lt-dp-gps-btn', body)?.addEventListener('click', () => {
+          const btn = $('#lt-dp-gps-btn', body);
+          if (!navigator.geolocation) return showToast('Browser GPS unavailable on this device.');
+          if (geoWatchId !== null) {
+            navigator.geolocation.clearWatch(geoWatchId);
+            geoWatchId = null;
+            if (btn) btn.textContent = '📡 Share Rider Live GPS';
+            return showToast('Stopped Delivery Boy live GPS.');
+          }
+          showToast('📡 Broadcasting Delivery Boy live GPS...');
+          if (btn) btn.textContent = '📡 Rider GPS On (Stop)';
+          let firstFix = true;
+          geoWatchId = navigator.geolocation.watchPosition(
+            async (pos) => {
+              try {
+                const lat = pos.coords.latitude;
+                const lng = pos.coords.longitude;
+                await api(`/api/orders/${orderId}/location`, {
+                  method: 'POST',
+                  body: JSON.stringify({ lat, lng, label: 'Rider Live GPS Signal', autoEta: true }),
+                });
+                if (firstFix) {
+                  firstFix = false;
+                  realMapCtrl?.focusPoint(lat, lng, 15);
+                  showToast('🛵 Live Rider GPS sent to Customer!');
+                }
+                lastRouteKey = '';
+                refreshTrack();
+              } catch {}
+            },
+            () => {
+              geoWatchId = null;
+              if (btn) btn.textContent = '📡 Share Rider Live GPS';
+              showToast('GPS permission denied — allow location in browser.');
+            },
+            { enableHighAccuracy: true, maximumAge: 4000, timeout: 12000 }
+          );
+        });
+
+        $('#track-invoice-btn', body)?.addEventListener('click', () => openInvoiceModal(orderId));
+        $('#back-to-orders', body)?.addEventListener('click', () => openDashboard(myOrdersTab()));
+      }
+
+      const distLabel = (routeDistKm ?? t.distanceKm) !== null && (routeDistKm ?? t.distanceKm) !== undefined
+        ? `${routeDistKm ?? t.distanceKm} km away`
+        : '';
+      const statusEl = $('#lt-status-label', body);
+      if (statusEl) statusEl.textContent = t.status === 'DELIVERED' ? 'DELIVERED AT DOORSTEP' : `LIVE STREET MAP · ${t.status}`;
+      const etaEl = $('#lt-eta-text', body);
+      if (etaEl) {
+        etaEl.innerHTML = t.status === 'DELIVERED'
+          ? 'Arrived!'
+          : `${distLabel ? `<strong>${escapeHTML(distLabel)}</strong> · ` : ''}ETA: <strong style="color:var(--lime)">~${t.etaMins} mins</strong> · Ping: ${escapeHTML(pingTime)}`;
+      }
+      const hintEl = $('#lt-gps-hint', body);
+      if (hintEl) {
+        hintEl.textContent = t.custGpsShared
+          ? `Customer Live GPS Active ✓ (${Number(t.destLat).toFixed(4)}, ${Number(t.destLng).toFixed(4)})`
+          : 'Customer can send exact live location or drop a pin on the map above.';
+      }
+      const navLink = $('#lt-nav-cust', body);
+      if (navLink) navLink.href = navUrl;
+
+      const teleEl = $('#lt-telemetry', body);
+      if (teleEl) {
+        teleEl.innerHTML = `
+          <div class="live-telemetry-box">
+            <small>DELIVERY BOY LOCATION</small>
+            <strong>📍 ${escapeHTML(t.locationLabel)}</strong>
+          </div>
+          <div class="live-telemetry-box">
+            <small>DELIVERY PARTNER</small>
+            <strong>${t.deliveryPartnerName ? `🚚 ${escapeHTML(t.deliveryPartnerName)}${t.deliveryPartnerPhone ? ` · <a href="tel:${escapeHTML(t.deliveryPartnerPhone)}" style="color:var(--lime);text-decoration:underline">${escapeHTML(t.deliveryPartnerPhone)}</a>` : ''}` : 'Awaiting rider pickup...'}</strong>
+          </div>
+          <div class="live-telemetry-box">
+            <small>CUSTOMER PIN &amp; RIDER GPS</small>
+            <strong>${t.custGpsShared ? '🏠 Customer Live ✓' : '🏠 PIN Approx'} · <a href="${gmap}" target="_blank" rel="noopener" style="color:var(--lime);text-decoration:underline;font-size:11px">Google Map ↗</a></strong>
+          </div>
+        `;
+      }
+
+      const alertsEl = $('#lt-alerts-wrap', body);
+      if (alertsEl) {
+        alertsEl.innerHTML = `
+          ${t.deliveryOtpActive && t.status !== 'DELIVERED' ? `
+            <div class="cust-otp-alert">
+              <div>
+                <strong>🔐 Delivery OTP Sent to Your Gmail!</strong>
+                <div style="font-size:11px;margin-top:2px;color:#14532d">Check your Gmail Inbox (${escapeHTML(state.user?.email || '')}) for your 6-digit Delivery OTP. Share it with your Delivery Partner only after receiving your package.</div>
+                ${t.deliveryOtpPreview ? `<div style="margin-top:5px;font-size:12px"><strong>App Backup OTP:</strong> <code style="font-size:14px;font-weight:800;letter-spacing:2px;color:#111">${escapeHTML(t.deliveryOtpPreview)}</code></div>` : ''}
+              </div>
+            </div>
+          ` : ''}
+          ${t.returnStatus ? `
+            <div class="cust-return-banner">
+              <strong>🔁 ${escapeHTML(t.returnType || 'RETURN')} STATUS: ${escapeHTML(t.returnStatus.replace(/_/g, ' '))}</strong>
+              <div style="font-size:11px;margin-top:3px">Reason: ${escapeHTML(t.returnReason || 'Requested by customer')}${t.returnPartnerName ? ` · Pickup Partner: <strong>${escapeHTML(t.returnPartnerName)}</strong>` : ' · Assigning nearest pickup boy'}</div>
+            </div>
+          ` : ''}
+        `;
+      }
+
+      const timelineEl = $('#lt-timeline-wrap', body);
+      if (timelineEl) {
+        timelineEl.innerHTML = (t.events || []).length
+          ? `<div class="track-timeline">
+              <div class="track-timeline-head">LIVE LOCATION HISTORY (${t.events.length})</div>
+              ${t.events.map((ev, idx) => `
+                <div class="track-ev ${idx === 0 ? 'latest' : ''}">
+                  <span class="track-ev-dot"></span>
+                  <div class="track-ev-copy">
+                    <strong>${escapeHTML(ev.location_label || ev.status)}</strong>
+                    <small>${ev.status ? `${escapeHTML(ev.status)} · ` : ''}${formatPing(ev.created_at)}${ev.updated_by ? ` · by ${escapeHTML(ev.updated_by)}` : ''}${ev.note ? ` · "${escapeHTML(ev.note)}"` : ''}</small>
+                  </div>
+                </div>
+              `).join('')}
+            </div>`
+          : '';
+      }
+
+      const stepEl = $('#lt-stepper-wrap', body);
+      if (stepEl) stepEl.innerHTML = orderStepperHTML(t.status);
+
+      realMapCtrl?.update({
+        hubLat: t.hubLat, hubLng: t.hubLng, hubLabel: t.hubLabel,
+        destLat: t.destLat, destLng: t.destLng, destLabel: t.custLocLabel || 'Customer', custGpsShared: t.custGpsShared,
+        dpLat: t.dpLat, dpLng: t.dpLng, dpLabel: t.deliveryPartnerName || 'Delivery Partner',
+      });
+      syncRoute(t);
+
       if ((t.status === 'DELIVERED' && !t.returnStatus) || t.status === 'CANCELLED' || t.returnStatus === 'COMPLETED') {
         if (trackPollTimer) { clearInterval(trackPollTimer); trackPollTimer = null; }
       }
     } catch (err) {
       const body = $('#live-track-body');
-      if (body) body.innerHTML = `<div class="dash-empty">${escapeHTML(err.message)}</div>`;
+      if (body && !layoutReady) body.innerHTML = `<div class="dash-empty">${escapeHTML(err.message)}</div>`;
     }
   }
 
@@ -2172,10 +2403,14 @@ function orderRowsHTML(orders, user, forceCustomerView = false) {
           ${phone ? `· <a href="tel:${escapeHTML(phone)}" style="color:var(--blue);font-weight:700">📞 ${escapeHTML(phone)}</a>` : ''}
         </div>
         <div style="font-size:11px;color:var(--muted);margin-top:3px">📍 ${escapeHTML([addr.line1, addr.city, addr.state, addr.pincode].filter(Boolean).join(', '))}</div>
+        <div style="font-size:11px;margin-top:5px;color:${order.cust_gps_shared ? '#15803d' : '#b45309'};font-weight:700">
+          ${order.cust_gps_shared ? `🏠 Customer Shared Live GPS ✓ (${Number(order.dest_lat).toFixed(4)}, ${Number(order.dest_lng).toFixed(4)})` : '🏠 Destination PIN Estimate (Customer can share exact GPS)'}
+          ${order.dest_lat && order.dest_lng ? ` · <a href="https://www.google.com/maps/dir/?api=1&destination=${order.dest_lat},${order.dest_lng}" target="_blank" rel="noopener" style="color:var(--blue);text-decoration:underline">🧭 Navigate in Google Maps ↗</a>` : ''}
+        </div>
         <div class="dp-products-list">
           ${items.map(i => `<span class="dp-pid-chip"><strong>Product ID #${i.product_id}</strong> · ${escapeHTML(i.title)} × ${i.quantity}</span>`).join('')}
         </div>
-        ${order.dp_location_label ? `<div style="font-size:11px;color:var(--blue);margin-top:6px;font-weight:800">📡 Live Customer Location: ${escapeHTML(order.dp_location_label)}${order.dp_eta_mins !== null && order.dp_eta_mins !== undefined ? ` · ~${order.dp_eta_mins} mins ETA` : ''}</div>` : ''}
+        ${order.dp_location_label ? `<div style="font-size:11px;color:var(--blue);margin-top:6px;font-weight:800">📡 Rider Broadcast: ${escapeHTML(order.dp_location_label)}${order.dp_eta_mins !== null && order.dp_eta_mins !== undefined ? ` · ~${order.dp_eta_mins} mins ETA` : ''}</div>` : ''}
         ${order.delivery_notes ? `<div style="font-size:10.5px;color:var(--green);margin-top:4px">Note: ${escapeHTML(order.delivery_notes)}</div>` : ''}
         ${hasReturn ? `
           <div class="dp-reverse-box">
@@ -2225,7 +2460,8 @@ function orderRowsHTML(orders, user, forceCustomerView = false) {
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
           ${isPool ? `<button class="button button-lime" style="min-height:34px;padding:0 12px" data-dp-claim="${order.id}">📦 Claim Pickup &amp; Start Delivery</button>` : ''}
           ${isMine && order.status === 'PACKED' ? `<button class="button button-outline" style="min-height:34px;padding:0 12px" data-dp-update="${order.id}" data-dp-status="SHIPPED">🚚 Start Delivery</button>` : ''}
-          ${canUpdateLoc ? `<button class="button button-outline" style="min-height:34px;padding:0 12px" data-dp-gps="${order.id}">📡 Auto Device GPS</button>` : ''}
+          ${canUpdateLoc ? `<button class="button button-outline" style="min-height:34px;padding:0 12px" data-dp-gps="${order.id}">📡 Share Live Rider GPS</button>` : ''}
+          <button class="button button-blue" style="min-height:34px;padding:0 12px" data-track-live="${order.id}">🗺️ Real Street Map</button>
           ${canUpdateLoc ? `<button class="button button-outline" style="min-height:34px;padding:0 12px" data-dp-sim="${order.id}">🚗 Simulate Route</button>` : ''}
         </div>
       </div>`;
@@ -2244,7 +2480,8 @@ function orderRowsHTML(orders, user, forceCustomerView = false) {
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             <span class="status-pill">${escapeHTML(order.payment_method || 'COD')}${order.payment_status === 'PAID' ? ' · PAID ✓' : order.payment_status === 'PENDING_VERIFICATION' ? ' · ⏳ VERIFYING UTR' : order.payment_status === 'FAILED' ? ' · ✕ FAILED' : ''}</span>
             <strong>${money(order.total)}</strong>
-            ${order.status !== 'CANCELLED' ? `<button class="button button-lime" style="min-height:30px;padding:0 12px;font-size:10.5px" data-track-live="${order.id}">📍 Track Product Live</button>` : ''}
+            ${order.status !== 'CANCELLED' ? `<button class="button button-lime" style="min-height:30px;padding:0 12px;font-size:10.5px" data-track-live="${order.id}">🗺️ Real Live Map</button>` : ''}
+            ${!['DELIVERED', 'CANCELLED'].includes(order.status) ? `<button class="button button-outline" style="min-height:30px;padding:0 11px;font-size:10.5px" data-cust-gps="${order.id}">📍 Send My GPS</button>` : ''}
             <button class="button button-blue" style="min-height:30px;padding:0 11px;font-size:10.5px" data-invoice-id="${order.id}">🧾 Invoice PDF</button>
             ${canReturn ? `<button class="button button-outline" style="min-height:30px;padding:0 11px;font-size:10.5px" data-return-req="${order.id}">🔄 7-Day Return / Replace</button>` : ''}
             ${cancellable ? `<button class="danger-link" data-cancel-order="${order.id}">Cancel Order</button>` : ''}
@@ -2436,28 +2673,56 @@ async function openDashboard(tab = 'overview') {
           if (geoWatchId !== null) {
             navigator.geolocation.clearWatch(geoWatchId);
             geoWatchId = null;
-            btn.textContent = '📡 Auto Device GPS';
+            btn.textContent = '📡 Share Live Rider GPS';
             return showToast('Live GPS sharing stopped.');
           }
-          showToast('📡 Sharing live device GPS...');
+          showToast('📡 Sharing live device GPS with Customer...');
           btn.textContent = '📡 Live GPS On (Stop)';
           geoWatchId = navigator.geolocation.watchPosition(
             async (pos) => {
               try {
-                const customLabel = $(`#dp-loc-${oid}`, mount)?.value.trim() || 'Live Device GPS Signal';
-                const etaMins = Math.max(1, Number($(`#dp-eta-${oid}`, mount)?.value || 12));
+                const customLabel = $(`#dp-loc-${oid}`, mount)?.value.trim() || 'Rider Live GPS Signal';
                 await api(`/api/orders/${oid}/location`, {
                   method: 'POST',
-                  body: JSON.stringify({ lat: pos.coords.latitude, lng: pos.coords.longitude, label: customLabel, etaMins }),
+                  body: JSON.stringify({ lat: pos.coords.latitude, lng: pos.coords.longitude, label: customLabel, autoEta: true }),
                 });
               } catch {}
             },
             () => {
               geoWatchId = null;
-              btn.textContent = '📡 Auto Device GPS';
+              btn.textContent = '📡 Share Live Rider GPS';
               showToast('GPS permission unavailable — type location name & click Send Location Update.');
             },
             { enableHighAccuracy: true, maximumAge: 3000 }
+          );
+        }));
+        $$('[data-cust-gps]', mount).forEach(btn => btn.addEventListener('click', () => {
+          const oid = Number(btn.dataset.custGps);
+          if (!navigator.geolocation) return openLiveTracker(oid);
+          btn.disabled = true;
+          btn.textContent = 'Detecting...';
+          navigator.geolocation.getCurrentPosition(
+            async (pos) => {
+              try {
+                await api(`/api/orders/${oid}/customer-location`, {
+                  method: 'POST',
+                  body: JSON.stringify({ lat: pos.coords.latitude, lng: pos.coords.longitude, label: `Customer Live GPS (±${Math.round(pos.coords.accuracy || 15)}m)` }),
+                });
+                showToast('🏠 Your live GPS sent to Delivery Boy!');
+                allOrders = (await api(ordersApiUrl)).orders || [];
+                renderOrderMount();
+              } catch (err) {
+                showToast(err.message);
+                btn.disabled = false;
+                btn.textContent = '📍 Send My GPS';
+              }
+            },
+            () => {
+              btn.disabled = false;
+              btn.textContent = '📍 Send My GPS';
+              showToast('GPS unavailable — tap "Real Live Map" -> Drop Pin on Map.');
+            },
+            { enableHighAccuracy: true, timeout: 10000 }
           );
         }));
         $$('[data-dp-sim]', mount).forEach(btn => btn.addEventListener('click', async () => {

@@ -319,6 +319,9 @@ addColumnIfMissing('orders', 'wallet_used', 'REAL NOT NULL DEFAULT 0');
 addColumnIfMissing('orders', 'refund_amount', 'REAL NOT NULL DEFAULT 0');
 addColumnIfMissing('orders', 'refunded_at', "TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('orders', 'refunded_by', "TEXT NOT NULL DEFAULT ''");
+addColumnIfMissing('orders', 'cust_gps_shared', 'INTEGER NOT NULL DEFAULT 0');
+addColumnIfMissing('orders', 'cust_loc_updated_at', "TEXT NOT NULL DEFAULT ''");
+addColumnIfMissing('orders', 'cust_loc_label', "TEXT NOT NULL DEFAULT ''");
 
 // Upgrade users table CHECK constraint if an existing DB lacks 'delivery' role
 const usersSchemaSql = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get()?.sql || '';
@@ -1150,6 +1153,17 @@ const productRow = (row) => {
     highlights: safeParseArray(row.highlights_json, []),
   };
 };
+function haversineKm(lat1, lng1, lat2, lng2) {
+  if (![lat1, lng1, lat2, lng2].every(Number.isFinite)) return null;
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return Number((2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))).toFixed(2));
+}
+const estimateEtaMins = (km) => (!Number.isFinite(km) ? 20 : Math.max(1, Math.min(240, Math.round((km / 22) * 60) + 2)));
+
 function coordsForPincode(pincode = '560001') {
   const clean = String(pincode).replace(/\D/g, '').padEnd(6, '0');
   const centers = {
@@ -2155,9 +2169,15 @@ async function api(req, res, url) {
       }
 
       const c = coordsForPincode(cleanAddress.pincode);
+      const rawCustLat = body.customerLat !== undefined && body.customerLat !== '' ? Number(body.customerLat) : NaN;
+      const rawCustLng = body.customerLng !== undefined && body.customerLng !== '' ? Number(body.customerLng) : NaN;
+      const hasRealCustGps = Number.isFinite(rawCustLat) && Number.isFinite(rawCustLng) && rawCustLat >= -90 && rawCustLat <= 90 && rawCustLng >= -180 && rawCustLng <= 180;
+      const destLatVal = hasRealCustGps ? Number(rawCustLat.toFixed(6)) : c.destLat;
+      const destLngVal = hasRealCustGps ? Number(rawCustLng.toFixed(6)) : c.destLng;
+      const custLocLabel = hasRealCustGps ? (text(body.customerLocLabel, 120) || 'Customer Live GPS at Checkout') : '';
       const nowIso = new Date().toISOString();
-      const order = db.prepare(`INSERT INTO orders(user_id,status,subtotal,shipping,total,discount,coupon_code,coins_used,coins_discount,wallet_used,payment_method,payment_ref,payment_status,address_json,dp_lat,dp_lng,dp_location_label,dp_eta_mins,dp_updated_at,dest_lat,dest_lng)
-        VALUES(?,'CONFIRMED',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(user.id, subtotal, shipping, total, coupon.discount + coinsDiscount, coupon.code, coinsUsed, coinsDiscount, walletUsed, paymentMethod, finalPaymentRef, paymentStatus, JSON.stringify(cleanAddress), c.hubLat, c.hubLng, c.hubLabel, 45, nowIso, c.destLat, c.destLng);
+      const order = db.prepare(`INSERT INTO orders(user_id,status,subtotal,shipping,total,discount,coupon_code,coins_used,coins_discount,wallet_used,payment_method,payment_ref,payment_status,address_json,dp_lat,dp_lng,dp_location_label,dp_eta_mins,dp_updated_at,dest_lat,dest_lng,cust_gps_shared,cust_loc_updated_at,cust_loc_label)
+        VALUES(?,'CONFIRMED',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(user.id, subtotal, shipping, total, coupon.discount + coinsDiscount, coupon.code, coinsUsed, coinsDiscount, walletUsed, paymentMethod, finalPaymentRef, paymentStatus, JSON.stringify(cleanAddress), c.hubLat, c.hubLng, c.hubLabel, 45, nowIso, destLatVal, destLngVal, hasRealCustGps ? 1 : 0, hasRealCustGps ? nowIso : '', custLocLabel);
       const orderId = Number(order.lastInsertRowid);
       const insertItem = db.prepare('INSERT INTO order_items(order_id,product_id,title,image,price,quantity) VALUES(?,?,?,?,?,?)');
       const updateStock = db.prepare('UPDATE products SET stock=stock-? WHERE id=?');
@@ -2513,14 +2533,100 @@ async function api(req, res, url) {
     if (lat < -90 || lat > 90 || lng < -180 || lng > 180) {
       return fail(res, 400, 'Provide valid GPS latitude and longitude.');
     }
-    const etaMins = Number.isFinite(Number(body.etaMins)) ? Math.max(0, Math.round(Number(body.etaMins))) : 15;
+    const distKm = haversineKm(lat, lng, destLat, destLng);
+    const etaMins = (body.autoEta === true || body.etaMins === undefined || body.etaMins === null || body.etaMins === '')
+      ? estimateEtaMins(distKm)
+      : (Number.isFinite(Number(body.etaMins)) ? Math.max(0, Math.round(Number(body.etaMins))) : 15);
     const nextStatus = ['CONFIRMED', 'PACKED'].includes(order.status) ? 'SHIPPED' : order.status;
     const nowIso = new Date().toISOString();
     const assignedPartnerId = user.role === 'delivery' ? (order.delivery_partner_id || user.id) : order.delivery_partner_id;
     db.prepare('UPDATE orders SET delivery_partner_id=?, dp_lat=?, dp_lng=?, dp_location_label=?, dp_eta_mins=?, dp_updated_at=?, status=?, delivery_notes=CASE WHEN ?!=\'\' THEN ? ELSE delivery_notes END WHERE id=?')
       .run(assignedPartnerId, lat, lng, label, etaMins, nowIso, nextStatus, note, note, id);
     recordTrackingEvent({ orderId: id, status: nextStatus, label, lat, lng, etaMins, note, updatedBy: user.name });
-    return sendJson(res, 200, { ok: true, status: nextStatus, dpLat: lat, dpLng: lng, locationLabel: label, etaMins, updatedAt: nowIso });
+    return sendJson(res, 200, { ok: true, status: nextStatus, dpLat: lat, dpLng: lng, locationLabel: label, etaMins, distanceKm: distKm, updatedAt: nowIso });
+  }
+  const custLocMatch = path.match(/^\/api\/orders\/(\d+)\/customer-location$/);
+  if (custLocMatch && method === 'POST') {
+    if (!user) return fail(res, 401, 'Sign in to share your live location.');
+    const id = Number(custLocMatch[1]);
+    const order = db.prepare('SELECT id,user_id,status,dp_lat,dp_lng FROM orders WHERE id=?').get(id);
+    if (!order) return fail(res, 404, 'Order not found.');
+    if (order.user_id !== user.id && !['manager', 'admin'].includes(user.role)) {
+      return fail(res, 403, 'You can only update your own order location.');
+    }
+    if (order.status === 'CANCELLED' || order.status === 'DELIVERED') {
+      return fail(res, 409, `Cannot update location for a ${order.status} order.`);
+    }
+    const body = await readBody(req);
+    const lat = Number(body.lat);
+    const lng = Number(body.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      return fail(res, 400, 'Provide valid GPS coordinates (latitude and longitude).');
+    }
+    const cleanLat = Number(lat.toFixed(6));
+    const cleanLng = Number(lng.toFixed(6));
+    const label = text(body.label, 120) || 'Customer Live Location';
+    const nowIso = new Date().toISOString();
+    const distKm = Number.isFinite(Number(order.dp_lat)) && Number.isFinite(Number(order.dp_lng))
+      ? haversineKm(Number(order.dp_lat), Number(order.dp_lng), cleanLat, cleanLng)
+      : null;
+    const etaMins = distKm !== null ? estimateEtaMins(distKm) : null;
+    db.prepare('UPDATE orders SET dest_lat=?, dest_lng=?, cust_gps_shared=1, cust_loc_updated_at=?, cust_loc_label=?, dp_eta_mins=COALESCE(?, dp_eta_mins) WHERE id=?')
+      .run(cleanLat, cleanLng, nowIso, label, etaMins, id);
+    recordTrackingEvent({
+      orderId: id,
+      status: order.status,
+      label: `🏠 Customer Shared Live GPS (${label})`,
+      lat: cleanLat,
+      lng: cleanLng,
+      etaMins,
+      updatedBy: user.name,
+    });
+    return sendJson(res, 200, { ok: true, destLat: cleanLat, destLng: cleanLng, custGpsShared: true, custLocLabel: label, custUpdatedAt: nowIso, distanceKm: distKm, etaMins });
+  }
+  const orderRouteMatch = path.match(/^\/api\/orders\/(\d+)\/route$/);
+  if (orderRouteMatch && method === 'GET') {
+    if (!user) return fail(res, 401, 'Sign in to load route.');
+    const id = Number(orderRouteMatch[1]);
+    const order = db.prepare('SELECT id,user_id,delivery_partner_id,return_partner_id,dp_lat,dp_lng,dest_lat,dest_lng,address_json FROM orders WHERE id=?').get(id);
+    if (!order) return fail(res, 404, 'Order not found.');
+    const allowed = order.user_id === user.id || order.delivery_partner_id === user.id || order.return_partner_id === user.id || ['manager', 'admin'].includes(user.role);
+    if (!allowed) return fail(res, 403, 'Access denied.');
+    let addr = {};
+    try { addr = JSON.parse(order.address_json || '{}'); } catch {}
+    const c = coordsForPincode(addr.pincode || '560001');
+    const dpLat = Number(order.dp_lat ?? c.hubLat);
+    const dpLng = Number(order.dp_lng ?? c.hubLng);
+    const destLat = Number(order.dest_lat ?? c.destLat);
+    const destLng = Number(order.dest_lng ?? c.destLng);
+    const straightKm = haversineKm(dpLat, dpLng, destLat, destLng);
+    try {
+      const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${dpLng},${dpLat};${destLng},${destLat}?overview=full&geometries=geojson`;
+      const r = await fetch(osrmUrl, { signal: AbortSignal.timeout(3500), headers: { 'User-Agent': 'SHOPNEX-LiveTracker/1.0' } });
+      if (r.ok) {
+        const data = await r.json();
+        const route = data?.routes?.[0];
+        const coords = route?.geometry?.coordinates;
+        if (Array.isArray(coords) && coords.length >= 2) {
+          const roadKm = Number(((Number(route.distance) || 0) / 1000).toFixed(2)) || straightKm;
+          const roadMins = Math.max(1, Math.round((Number(route.duration) || 0) / 60));
+          return sendJson(res, 200, {
+            ok: true,
+            fallback: false,
+            points: coords.map(([lng, lat]) => [Number(lat.toFixed(5)), Number(lng.toFixed(5))]),
+            distanceKm: roadKm,
+            etaMins: roadMins,
+          });
+        }
+      }
+    } catch {}
+    return sendJson(res, 200, {
+      ok: true,
+      fallback: true,
+      points: [[dpLat, dpLng], [destLat, destLng]],
+      distanceKm: straightKm,
+      etaMins: estimateEtaMins(straightKm),
+    });
   }
   const orderTrackingMatch = path.match(/^\/api\/orders\/(\d+)\/tracking$/);
   if (orderTrackingMatch && method === 'GET') {
@@ -2537,16 +2643,24 @@ async function api(req, res, url) {
     const c = coordsForPincode(addr.pincode || '560001');
     const items = db.prepare('SELECT product_id,title,image,price,quantity FROM order_items WHERE order_id=?').all(id);
     const events = db.prepare('SELECT id,status,location_label,lat,lng,eta_mins,note,updated_by,created_at FROM order_tracking_events WHERE order_id=? ORDER BY id DESC LIMIT 30').all(id);
+    const destLatVal = order.dest_lat ?? c.destLat;
+    const destLngVal = order.dest_lng ?? c.destLng;
+    const dpLatVal = order.dp_lat ?? c.hubLat;
+    const dpLngVal = order.dp_lng ?? c.hubLng;
     return sendJson(res, 200, {
       id: order.id,
       status: order.status,
       hubLat: c.hubLat,
       hubLng: c.hubLng,
       hubLabel: c.hubLabel,
-      destLat: order.dest_lat ?? c.destLat,
-      destLng: order.dest_lng ?? c.destLng,
-      dpLat: order.dp_lat ?? c.hubLat,
-      dpLng: order.dp_lng ?? c.hubLng,
+      destLat: destLatVal,
+      destLng: destLngVal,
+      dpLat: dpLatVal,
+      dpLng: dpLngVal,
+      distanceKm: haversineKm(dpLatVal, dpLngVal, destLatVal, destLngVal),
+      custGpsShared: Boolean(order.cust_gps_shared),
+      custLocLabel: order.cust_loc_label || '',
+      custUpdatedAt: order.cust_loc_updated_at || '',
       locationLabel: order.dp_location_label || c.hubLabel,
       etaMins: order.dp_eta_mins ?? (order.status === 'DELIVERED' ? 0 : 25),
       updatedAt: order.dp_updated_at || order.created_at,

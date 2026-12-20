@@ -1393,6 +1393,74 @@ a { color: inherit; text-decoration: none; }
   flex: 1; min-width: 0; height: 36px; border: 1px solid #d0daec; border-radius: 8px; padding: 0 10px; font-size: 12px;
 }
 
+/* Real Interactive Street Map (OSM + Carto Voyager) */
+.real-map-root {
+  position: relative; width: 100%; height: 300px; overflow: hidden;
+  border-radius: 12px; background: #e8eef5; border: 1px solid #cbd5e1;
+  user-select: none; touch-action: none; cursor: grab;
+}
+.real-map-root:active { cursor: grabbing; }
+.real-map-root.pick-active { cursor: crosshair; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.35); }
+.rmap-tiles { position: absolute; inset: 0; pointer-events: none; }
+.rmap-tile {
+  position: absolute; top: 0; left: 0; width: 256px; height: 256px;
+  max-width: none; pointer-events: none; will-change: transform;
+}
+.rmap-svg { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.rmap-markers { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+.rmap-pin {
+  position: absolute; top: 0; left: 0; transform-origin: 0 0;
+  display: flex; flex-direction: column; align-items: center; margin-left: -17px; margin-top: -17px;
+}
+.rmap-pin-badge {
+  width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-size: 16px;
+  border: 2.5px solid #fff; box-shadow: 0 4px 12px rgba(15, 23, 42, 0.28); background: #1e3a8a;
+}
+.rmap-pin-cust .rmap-pin-badge { background: #15803d; }
+.rmap-pin-cust.live-shared .rmap-pin-badge { border-color: #d9fb61; box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.3), 0 4px 12px rgba(15,23,42,0.3); }
+.rmap-pin-rider .rmap-pin-badge { background: #2563eb; border-color: #d9fb61; }
+.rmap-pin-tag {
+  margin-top: 3px; background: rgba(15, 23, 42, 0.88); color: #fff;
+  font-size: 9.5px; font-weight: 800; padding: 2px 7px; border-radius: 999px; white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.2);
+}
+.rmap-pin-cust.live-shared .rmap-pin-tag { background: #14532d; color: #d9fb61; }
+.rmap-pulse {
+  position: absolute; top: 0; left: 0; width: 34px; height: 34px; border-radius: 50%;
+  background: rgba(37, 99, 235, 0.35); animation: rmapPulse 1.6s ease-out infinite;
+}
+@keyframes rmapPulse {
+  0% { transform: scale(1); opacity: 0.75; }
+  100% { transform: scale(2.1); opacity: 0; }
+}
+.rmap-controls {
+  position: absolute; top: 10px; right: 10px; z-index: 4; display: grid; gap: 5px;
+}
+.rmap-btn {
+  width: 32px; height: 32px; border-radius: 8px; border: 1px solid #cbd5e1;
+  background: rgba(255, 255, 255, 0.94); color: #0f172a; font-size: 15px; font-weight: 800;
+  display: grid; place-items: center; cursor: pointer; box-shadow: 0 2px 8px rgba(15,23,42,0.14);
+}
+.rmap-btn:hover { background: #fff; color: var(--blue); border-color: var(--blue); }
+.rmap-pick-banner {
+  position: absolute; top: 10px; left: 10px; right: 52px; z-index: 4;
+  background: rgba(15, 23, 42, 0.9); color: #d9fb61; padding: 7px 11px; border-radius: 9px;
+  font-size: 11px; font-weight: 800; box-shadow: 0 4px 14px rgba(0,0,0,0.2);
+}
+.rmap-attrib {
+  position: absolute; bottom: 5px; right: 8px; z-index: 4;
+  background: rgba(255,255,255,0.82); color: #475569; font-size: 9px; font-weight: 700;
+  padding: 1px 6px; border-radius: 4px; pointer-events: none;
+}
+.live-share-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  margin-top: 10px; padding: 10px 12px; border-radius: 10px;
+  background: #f0f9ff; border: 1px solid #bae6fd;
+}
+@media (max-width: 760px) {
+  .real-map-root { height: 250px; }
+}
+
 /* SuperCoins Wallet, UPI QR Payment Gateway & Tax Invoice PDF */
 .coins-wallet-box {
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
