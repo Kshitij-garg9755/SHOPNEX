@@ -240,7 +240,9 @@ function renderHeaderAccount(user) {
   const ordersBtn = $('#orders-shortcut');
   const sellerBtn = $('#seller-link');
   const walletChip = $('#wallet-chip');
+  const notifBtn = $('#notif-bell-btn');
   if (walletChip) walletChip.hidden = !user;
+  if (notifBtn) notifBtn.hidden = !user;
   if (user) {
     syncWallet(user.walletBalance ?? 0);
     $('#account-eyebrow').textContent = `HELLO, ${user.name.split(' ')[0].toUpperCase()}`;
@@ -261,12 +263,139 @@ function renderHeaderAccount(user) {
   }
 }
 
+let notifPollTimer = null;
+let lastNotifId = 0;
+
+function playNotifChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(784, now);
+    osc.frequency.setValueAtTime(1046.5, now + 0.11);
+    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.35);
+    setTimeout(() => ctx.close().catch(() => {}), 500);
+  } catch {}
+}
+
+function updateNotifBadge(unreadCount) {
+  const badge = $('#notif-badge');
+  if (!badge) return;
+  const cnt = Number(unreadCount || 0);
+  badge.hidden = cnt < 1;
+  badge.textContent = cnt > 99 ? '99+' : String(cnt);
+}
+
+async function pollNotifications(silentInit = false) {
+  if (!state.token || !state.user) return;
+  try {
+    const data = await api('/api/notifications');
+    updateNotifBadge(data.unreadCount);
+    const list = data.notifications || [];
+    const newest = list[0];
+    if (newest && newest.id > lastNotifId) {
+      if (!silentInit && lastNotifId > 0 && !newest.is_read) {
+        playNotifChime();
+        showToast(`${newest.title} — ${newest.message}`);
+        if (typeof Notification === 'function' && Notification.permission === 'granted') {
+          try { new Notification(newest.title, { body: newest.message, icon: '/icon-192.png?v=20261219-logo3' }); } catch {}
+        }
+      }
+      lastNotifId = newest.id;
+    }
+  } catch {}
+}
+
+function startNotifPolling() {
+  if (notifPollTimer) { clearInterval(notifPollTimer); notifPollTimer = null; }
+  lastNotifId = 0;
+  if (!state.token || !state.user) return;
+  pollNotifications(true);
+  notifPollTimer = setInterval(() => pollNotifications(false), 6000);
+}
+
+function stopNotifPolling() {
+  if (notifPollTimer) { clearInterval(notifPollTimer); notifPollTimer = null; }
+  lastNotifId = 0;
+  updateNotifBadge(0);
+}
+
+async function openNotificationsModal() {
+  if (!state.user) return openAuth('login');
+  showOverlay(`
+    <section class="modal" role="dialog" aria-modal="true" aria-label="Notifications">
+      <div class="modal-head">
+        <div><div class="modal-kicker">LIVE ALERTS &amp; UPDATES</div><h2>Notifications</h2></div>
+        <button class="close-button" aria-label="Close">×</button>
+      </div>
+      <div class="modal-body" id="notif-modal-body"><div class="dash-empty">Loading notifications...</div></div>
+    </section>
+  `, true);
+  try {
+    const data = await api('/api/notifications');
+    updateNotifBadge(data.unreadCount);
+    const list = data.notifications || [];
+    const body = $('#notif-modal-body');
+    if (!body) return;
+    const permGranted = typeof Notification === 'function' && Notification.permission === 'granted';
+    body.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+        <span style="font-size:11.5px;color:var(--muted)"><strong>${data.unreadCount}</strong> unread alerts</span>
+        <div style="display:flex;gap:7px;flex-wrap:wrap">
+          ${typeof Notification === 'function' && !permGranted ? '<button type="button" class="button button-blue" id="notif-enable-push" style="min-height:32px;padding:0 11px;font-size:11px">🔔 Enable Phone/Browser Alerts</button>' : ''}
+          ${list.length ? '<button type="button" class="button button-outline" id="notif-read-all" style="min-height:32px;padding:0 11px;font-size:11px">✓ Mark All Read</button>' : ''}
+        </div>
+      </div>
+      <div class="notif-list">
+        ${list.length ? list.map(n => `
+          <button type="button" class="notif-item ${n.is_read ? '' : 'unread'}" data-notif-id="${n.id}" data-notif-tab="${escapeHTML(n.link_tab || 'orders')}">
+            <strong>${escapeHTML(n.title)}</strong>
+            <p>${escapeHTML(n.message)}</p>
+            <small>${formatDate(n.created_at)} · ${n.is_read ? 'Read' : 'New'}</small>
+          </button>`).join('') : '<div class="dash-empty">No notifications yet. Order &amp; delivery updates will appear here!</div>'}
+      </div>
+    `;
+    $('#notif-enable-push', body)?.addEventListener('click', async () => {
+      try {
+        const res = await Notification.requestPermission();
+        showToast(res === 'granted' ? '🔔 Browser/Phone alerts enabled!' : 'Permission denied in browser settings.');
+        openNotificationsModal();
+      } catch {}
+    });
+    $('#notif-read-all', body)?.addEventListener('click', async () => {
+      await api('/api/notifications/read-all', { method: 'POST' });
+      updateNotifBadge(0);
+      openNotificationsModal();
+    });
+    $$('[data-notif-id]', body).forEach(btn => btn.addEventListener('click', async () => {
+      try { await api(`/api/notifications/${btn.dataset.notifId}/read`, { method: 'PATCH' }); } catch {}
+      pollNotifications(true);
+      const tab = btn.dataset.notifTab || 'orders';
+      if (tab === 'orders' && state.user?.role === 'customer') openDashboard('orders');
+      else openDashboard(tab);
+    }));
+  } catch (err) {
+    const body = $('#notif-modal-body');
+    if (body) body.innerHTML = `<div class="dash-empty">${escapeHTML(err.message)}</div>`;
+  }
+}
+
 function setSession(token, user) {
   state.token = token;
   state.user = user;
   localStorage.setItem('shopnex-token', token);
   if (user && typeof user.superCoins === 'number') syncCoins(user.superCoins);
   renderHeaderAccount(user);
+  startNotifPolling();
 }
 
 function clearSession(callApi = true) {
@@ -274,6 +403,7 @@ function clearSession(callApi = true) {
   state.token = '';
   state.user = null;
   localStorage.removeItem('shopnex-token');
+  stopNotifPolling();
   renderHeaderAccount(null);
 }
 
@@ -3312,6 +3442,7 @@ function bindStaticEvents() {
   $('#footer-login')?.addEventListener('click', () => openAuth('login'));
   $('#orders-shortcut')?.addEventListener('click', () => state.user ? openDashboard(myOrdersTab()) : openAuth('login'));
   $('#header-pincode-btn')?.addEventListener('click', openPincodeModal);
+  $('#notif-bell-btn')?.addEventListener('click', openNotificationsModal);
   $('#wallet-chip')?.addEventListener('click', () => state.user ? openDashboard('wallet') : openAuth('login'));
   $('#supercoin-chip')?.addEventListener('click', () => showToast(`🪙 You have ${state.superCoins} SuperCoins! Post reviews or place orders to earn more.`));
   $('#wishlist-button').addEventListener('click', openWishlist);

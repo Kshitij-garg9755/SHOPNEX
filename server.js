@@ -264,6 +264,18 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
   CREATE INDEX IF NOT EXISTS idx_wallet_txns_user ON wallet_transactions(user_id, id DESC);
+  CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    order_id INTEGER REFERENCES orders(id) ON DELETE CASCADE,
+    type TEXT NOT NULL DEFAULT 'ORDER',
+    title TEXT NOT NULL,
+    message TEXT NOT NULL,
+    link_tab TEXT NOT NULL DEFAULT 'orders',
+    is_read INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, is_read, id DESC);
 `);
 
 function addColumnIfMissing(table, column, definition) {
@@ -1016,6 +1028,23 @@ function validAvatarValue(value) {
   if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(value)) return true;
   return validHttpUrl(value);
 }
+function notifyUsers(userIds = [], { orderId = null, type = 'ORDER', title = '', message = '', linkTab = 'orders' } = {}) {
+  const uniqueIds = [...new Set((userIds || []).map(Number).filter(id => Number.isInteger(id) && id > 0))];
+  if (!uniqueIds.length || !title) return;
+  const nowIso = new Date().toISOString();
+  const stmt = db.prepare('INSERT INTO notifications(user_id,order_id,type,title,message,link_tab,is_read,created_at) VALUES(?,?,?,?,?,?,0,?)');
+  for (const uid of uniqueIds) {
+    try { stmt.run(uid, orderId, type, String(title).slice(0, 140), String(message).slice(0, 320), linkTab, nowIso); } catch {}
+  }
+}
+
+function notifyRoles(roles = [], payload = {}) {
+  if (!Array.isArray(roles) || !roles.length) return;
+  const placeholders = roles.map(() => '?').join(',');
+  const ids = db.prepare(`SELECT id FROM users WHERE role IN (${placeholders}) AND is_active=1`).all(...roles).map(r => r.id);
+  notifyUsers(ids, payload);
+}
+
 function recordTrackingEvent({ orderId, status = '', label = '', lat = null, lng = null, etaMins = null, note = '', updatedBy = '' }) {
   db.prepare(`INSERT INTO order_tracking_events(order_id,status,location_label,lat,lng,eta_mins,note,updated_by,created_at)
     VALUES(?,?,?,?,?,?,?,?,?)`).run(orderId, status, label, lat, lng, etaMins, note, updatedBy, new Date().toISOString());
@@ -1631,6 +1660,25 @@ async function api(req, res, url) {
     });
   }
 
+  if (path === '/api/notifications' && method === 'GET') {
+    if (!user) return fail(res, 401, 'Sign in to view notifications.');
+    const notifications = db.prepare('SELECT id,order_id,type,title,message,link_tab,is_read,created_at FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 40').all(user.id)
+      .map(n => ({ ...n, is_read: Boolean(n.is_read) }));
+    const unreadCount = Number(db.prepare('SELECT COUNT(*) AS cnt FROM notifications WHERE user_id=? AND is_read=0').get(user.id)?.cnt ?? 0);
+    return sendJson(res, 200, { notifications, unreadCount });
+  }
+  const notifReadMatch = path.match(/^\/api\/notifications\/(\d+)\/read$/);
+  if (notifReadMatch && method === 'PATCH') {
+    if (!user) return fail(res, 401, 'Sign in required.');
+    db.prepare('UPDATE notifications SET is_read=1 WHERE id=? AND user_id=?').run(Number(notifReadMatch[1]), user.id);
+    return sendJson(res, 200, { ok: true });
+  }
+  if (path === '/api/notifications/read-all' && method === 'POST') {
+    if (!user) return fail(res, 401, 'Sign in required.');
+    db.prepare('UPDATE notifications SET is_read=1 WHERE user_id=? AND is_read=0').run(user.id);
+    return sendJson(res, 200, { ok: true });
+  }
+
   // Customer Support Messaging APIs (Customers <-> Admin & Manager)
   if (path === '/api/support/tickets' && method === 'GET') {
     if (!user) return fail(res, 401, 'Sign in to view support messages.');
@@ -1677,6 +1725,13 @@ async function api(req, res, url) {
         .run(ticketId, user.id, user.role, user.name, message, nowIso);
       db.exec('COMMIT');
       const ticket = db.prepare('SELECT * FROM support_tickets WHERE id=?').get(ticketId);
+      notifyRoles(['admin', 'manager'], {
+        orderId: validOrderId,
+        type: 'SUPPORT',
+        title: `🎧 New Support Ticket #${ticketId}`,
+        message: `${user.name}: ${subject}`,
+        linkTab: 'support',
+      });
       return sendJson(res, 201, { ticket });
     } catch (err) {
       try { db.exec('ROLLBACK'); } catch {}
@@ -1721,6 +1776,23 @@ async function api(req, res, url) {
       db.prepare('UPDATE support_tickets SET status=?, updated_at=? WHERE id=?').run(nextStatus, nowIso, id);
       db.exec('COMMIT');
       const created = db.prepare('SELECT * FROM support_messages WHERE id=?').get(mRes.lastInsertRowid);
+      if (isStaff && ticket.user_id !== user.id) {
+        notifyUsers([ticket.user_id], {
+          orderId: ticket.order_id,
+          type: 'SUPPORT',
+          title: `💬 Reply on Support #${id}`,
+          message: `${user.name}: ${message.slice(0, 120)}`,
+          linkTab: 'support',
+        });
+      } else if (!isStaff) {
+        notifyRoles(['admin', 'manager'], {
+          orderId: ticket.order_id,
+          type: 'SUPPORT',
+          title: `💬 Customer Reply on #${id}`,
+          message: `${user.name}: ${message.slice(0, 120)}`,
+          linkTab: 'support',
+        });
+      }
       return sendJson(res, 201, { message: created, status: nextStatus });
     } catch (err) {
       try { db.exec('ROLLBACK'); } catch {}
@@ -1884,7 +1956,7 @@ async function api(req, res, url) {
     const adminProdApproval = path.match(/^\/api\/admin\/products\/(\d+)\/approval$/);
     if (adminProdApproval && method === 'PATCH') {
       const id = Number(adminProdApproval[1]);
-      const prod = db.prepare('SELECT id FROM products WHERE id=?').get(id);
+      const prod = db.prepare('SELECT id,title,seller_id FROM products WHERE id=?').get(id);
       if (!prod) return fail(res, 404, 'Product not found.');
       const body = await readBody(req);
       const nextStatus = String(body.status || '').toUpperCase();
@@ -1895,6 +1967,14 @@ async function api(req, res, url) {
       const nextActive = nextStatus === 'APPROVED' ? 1 : 0;
       db.prepare('UPDATE products SET approval_status=?, is_active=?, review_note=? WHERE id=?')
         .run(nextStatus, nextActive, note, id);
+      if (prod.seller_id) {
+        notifyUsers([prod.seller_id], {
+          type: 'PRODUCT',
+          title: nextStatus === 'APPROVED' ? `✓ Product Approved: ${prod.title}` : `⚠️ Product Needs Review: ${prod.title}`,
+          message: nextStatus === 'APPROVED' ? 'Your product is now live on SHOPNEX!' : (note || 'Please update details and resubmit.'),
+          linkTab: 'products',
+        });
+      }
       return sendJson(res, 200, { ok: true, approvalStatus: nextStatus, isActive: Boolean(nextActive) });
     }
 
@@ -1986,6 +2066,13 @@ async function api(req, res, url) {
           label: `💸 ₹${reqAmount} Transferred to Customer SHOPNEX Wallet by Admin`,
           note,
           updatedBy: user.name,
+        });
+        notifyUsers([order.user_id], {
+          orderId,
+          type: 'WALLET',
+          title: `💸 ₹${reqAmount} Refund Credited to Wallet!`,
+          message: `Order #${orderId} return refund transferred on behalf of Admin (${user.name}).`,
+          linkTab: 'wallet',
         });
         db.exec('COMMIT');
       } catch (err) {
@@ -2121,7 +2208,7 @@ async function api(req, res, url) {
       db.exec('BEGIN IMMEDIATE');
       const lines = [];
       for (const [id, quantity] of quantities) {
-        const p = db.prepare('SELECT id,title,image,price,stock,delivery_charge FROM products WHERE id=? AND is_active=1').get(id);
+        const p = db.prepare('SELECT id,seller_id,title,image,price,stock,delivery_charge FROM products WHERE id=? AND is_active=1').get(id);
         if (!p) throw Object.assign(new Error('A product in your cart is no longer available.'), { status: 409 });
         if (quantity > p.stock) throw Object.assign(new Error(`${p.title} has only ${p.stock} left.`), { status: 409 });
         lines.push({ ...p, quantity });
@@ -2195,6 +2282,31 @@ async function api(req, res, url) {
       }
       const updatedCoins = Number(db.prepare('SELECT super_coins FROM users WHERE id=?').get(user.id)?.super_coins ?? 0);
       recordTrackingEvent({ orderId, status: 'CONFIRMED', label: `Order Confirmed · ${c.hubLabel}`, lat: c.hubLat, lng: c.hubLng, etaMins: 45, updatedBy: 'System' });
+      const itemSummaryNotif = lines.map(i => `${i.title} ×${i.quantity}`).join(', ');
+      notifyRoles(['admin', 'manager'], {
+        orderId,
+        type: 'ORDER',
+        title: `🛒 New Order #${orderId} · ₹${Math.round(total)}`,
+        message: `${cleanAddress.name} ordered ${itemSummaryNotif} (${paymentMethod}).`,
+        linkTab: 'orders',
+      });
+      const sellerMap = new Map();
+      for (const line of lines) {
+        if (line.seller_id) {
+          const prev = sellerMap.get(line.seller_id) || [];
+          prev.push(`${line.title} ×${line.quantity}`);
+          sellerMap.set(line.seller_id, prev);
+        }
+      }
+      for (const [sid, sItems] of sellerMap) {
+        notifyUsers([sid], {
+          orderId,
+          type: 'ORDER',
+          title: `🛍️ New Sale! Order #${orderId}`,
+          message: `Customer ${cleanAddress.name} ordered your item(s): ${sItems.join(', ')}.`,
+          linkTab: 'orders',
+        });
+      }
       db.exec('COMMIT');
 
       let orderEmailSent = false;
@@ -2290,14 +2402,27 @@ async function api(req, res, url) {
       const partner = db.prepare("SELECT id FROM users WHERE id=? AND role='delivery' AND is_active=1").get(partnerId);
       if (!partner) return fail(res, 400, 'Select an active Delivery Partner account.');
     }
+    const orderInfo = db.prepare('SELECT id,total,address_json FROM orders WHERE id=?').get(id);
+    if (!orderInfo) return fail(res, 404, 'Order not found.');
     const result = db.prepare('UPDATE orders SET delivery_partner_id=? WHERE id=?').run(partnerId, id);
+    if (result.changes && partnerId) {
+      let addr = {};
+      try { addr = JSON.parse(orderInfo.address_json || '{}'); } catch {}
+      notifyUsers([partnerId], {
+        orderId: id,
+        type: 'DELIVERY',
+        title: `🚚 New Delivery Assigned: Order #${id}`,
+        message: `Assigned by ${user.name} · Deliver to ${[addr.city, addr.pincode].filter(Boolean).join(' ') || 'Customer'} (₹${Math.round(Number(orderInfo.total || 0))}).`,
+        linkTab: 'orders',
+      });
+    }
     return result.changes ? sendJson(res, 200, { ok: true }) : fail(res, 404, 'Order not found.');
   }
   const claimOrderMatch = path.match(/^\/api\/orders\/(\d+)\/claim$/);
   if (claimOrderMatch && method === 'POST') {
     if (!user || user.role !== 'delivery') return fail(res, user ? 403 : 401, 'Delivery Partner access required.');
     const id = Number(claimOrderMatch[1]);
-    const order = db.prepare('SELECT id,status,delivery_partner_id,dp_lat,dp_lng FROM orders WHERE id=?').get(id);
+    const order = db.prepare('SELECT id,user_id,status,delivery_partner_id,dp_lat,dp_lng FROM orders WHERE id=?').get(id);
     if (!order) return fail(res, 404, 'Order not found.');
     if (order.delivery_partner_id && order.delivery_partner_id !== user.id) return fail(res, 409, 'This order is already assigned to another Delivery Partner.');
     if (!['CONFIRMED', 'PACKED'].includes(order.status)) return fail(res, 409, 'Only CONFIRMED or PACKED orders can be claimed for delivery.');
@@ -2305,6 +2430,20 @@ async function api(req, res, url) {
     const label = 'Picked up by Delivery Partner · En Route';
     db.prepare('UPDATE orders SET delivery_partner_id=?, status=?, dp_location_label=?, dp_eta_mins=24, dp_updated_at=? WHERE id=?').run(user.id, 'SHIPPED', label, nowIso, id);
     recordTrackingEvent({ orderId: id, status: 'SHIPPED', label, lat: order.dp_lat, lng: order.dp_lng, etaMins: 24, updatedBy: user.name });
+    notifyUsers([order.user_id], {
+      orderId: id,
+      type: 'DELIVERY',
+      title: `🛵 Order #${id} Out for Delivery!`,
+      message: `${user.name} picked up your order and is on the way.`,
+      linkTab: 'orders',
+    });
+    notifyRoles(['admin', 'manager'], {
+      orderId: id,
+      type: 'DELIVERY',
+      title: `🚚 Order #${id} Claimed by ${user.name}`,
+      message: `Delivery partner ${user.name} started delivery for Order #${id}.`,
+      linkTab: 'orders',
+    });
     return sendJson(res, 200, { ok: true });
   }
   async function completeDeliveryWithOtp({ order, otp, notes, actorName, actorId }) {
@@ -2344,6 +2483,20 @@ async function api(req, res, url) {
       etaMins: 0,
       note: noteText,
       updatedBy: actorName,
+    });
+    notifyUsers([order.user_id], {
+      orderId: order.id,
+      type: 'DELIVERY',
+      title: `✅ Order #${order.id} Delivered!`,
+      message: `Handover confirmed by ${actorName}. Thank you for shopping with SHOPNEX!`,
+      linkTab: 'orders',
+    });
+    notifyRoles(['admin', 'manager'], {
+      orderId: order.id,
+      type: 'DELIVERY',
+      title: `✅ Order #${order.id} Delivered`,
+      message: `${actorName} verified OTP and completed delivery for Order #${order.id}.`,
+      linkTab: 'orders',
     });
 
     let deliveredEmailSent = false;
@@ -2763,6 +2916,13 @@ async function api(req, res, url) {
       note: reason,
       updatedBy: user.name,
     });
+    notifyRoles(['admin', 'manager', 'delivery'], {
+      orderId: id,
+      type: 'RETURN',
+      title: `🔁 New ${returnType} Request — Order #${id}`,
+      message: `${user.name} requested ${returnType.toLowerCase()} (${reason}).`,
+      linkTab: 'orders',
+    });
     const smtp = getSmtpConfig();
     if (smtp.configured) {
       try {
@@ -3052,6 +3212,14 @@ async function api(req, res, url) {
       const imagesJson = JSON.stringify(p.images);
       const result = db.prepare(`INSERT INTO products(seller_id,title,brand,description,price,mrp,category,stock,image,images_json,badge,model3d,assured,flipkart_url,delivery_charge,is_active,approval_status,review_note)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(owner, p.title, p.brand, p.description, p.price, p.mrp, p.category, p.stock, p.image, imagesJson, p.badge, p.model3d, p.assured, p.flipkart_url, dcVal, initialActive, initialApproval, '');
+      if (isSellerSubmission) {
+        notifyRoles(['admin', 'manager'], {
+          type: 'PRODUCT',
+          title: `⏳ Seller Product Pending Approval`,
+          message: `${user.name} submitted "${p.title}" (₹${p.price}) for Admin review.`,
+          linkTab: 'products',
+        });
+      }
       return sendJson(res, 201, { id: result.lastInsertRowid, approvalStatus: initialApproval });
     }
     const id = Number(productMatch[1]); const existing = db.prepare("SELECT seller_id,is_active,COALESCE(approval_status,'APPROVED') AS approval_status,review_note FROM products WHERE id=?").get(id);

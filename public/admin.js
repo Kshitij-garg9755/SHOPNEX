@@ -169,6 +169,123 @@ function renderAuthScreen(needsBootstrap) {
   });
 }
 
+let admNotifTimer = null;
+let admLastNotifId = 0;
+
+function playAdmChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(784, now);
+    osc.frequency.setValueAtTime(1046.5, now + 0.11);
+    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.35);
+    setTimeout(() => ctx.close().catch(() => {}), 500);
+  } catch {}
+}
+
+function updateAdmNotifBadge(unreadCount) {
+  const b = $('#adm-notif-badge');
+  if (!b) return;
+  const cnt = Number(unreadCount || 0);
+  b.hidden = cnt < 1;
+  b.textContent = cnt > 99 ? '99+' : String(cnt);
+}
+
+async function pollAdmNotifs(silentInit = false) {
+  if (!state.token || !state.user) return;
+  try {
+    const data = await api('/api/notifications');
+    updateAdmNotifBadge(data.unreadCount);
+    const newest = (data.notifications || [])[0];
+    if (newest && newest.id > admLastNotifId) {
+      if (!silentInit && admLastNotifId > 0 && !newest.is_read) {
+        playAdmChime();
+        showToast(`${newest.title} — ${newest.message}`);
+        if (typeof Notification === 'function' && Notification.permission === 'granted') {
+          try { new Notification(newest.title, { body: newest.message, icon: '/icon-192.png?v=20261219-logo2' }); } catch {}
+        }
+      }
+      admLastNotifId = newest.id;
+    }
+  } catch {}
+}
+
+function startAdmNotifPolling() {
+  if (admNotifTimer) { clearInterval(admNotifTimer); admNotifTimer = null; }
+  admLastNotifId = 0;
+  pollAdmNotifs(true);
+  admNotifTimer = setInterval(() => pollAdmNotifs(false), 6000);
+}
+
+async function openAdmNotifModal() {
+  openModal(`
+    <div class="modal-head">
+      <h2>🔔 Admin &amp; Store Notifications</h2>
+      <button class="close-btn" aria-label="Close">×</button>
+    </div>
+    <div class="modal-body" id="adm-notif-body">Loading notifications...</div>
+  `, true);
+  try {
+    const data = await api('/api/notifications');
+    updateAdmNotifBadge(data.unreadCount);
+    const list = data.notifications || [];
+    const body = $('#adm-notif-body');
+    if (!body) return;
+    const permGranted = typeof Notification === 'function' && Notification.permission === 'granted';
+    body.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+        <span style="font-size:12px;color:var(--muted)"><strong>${data.unreadCount}</strong> unread alerts</span>
+        <div style="display:flex;gap:7px;flex-wrap:wrap">
+          ${typeof Notification === 'function' && !permGranted ? '<button type="button" class="btn btn-primary btn-sm" id="adm-enable-push">🔔 Enable Browser Alerts</button>' : ''}
+          ${list.length ? '<button type="button" class="btn btn-outline btn-sm" id="adm-read-all">✓ Mark All Read</button>' : ''}
+        </div>
+      </div>
+      <div class="notif-list">
+        ${list.length ? list.map(n => `
+          <button type="button" class="notif-item ${n.is_read ? '' : 'unread'}" data-adm-nid="${n.id}" data-adm-ntab="${esc(n.link_tab || 'orders')}">
+            <strong>${esc(n.title)}</strong>
+            <p>${esc(n.message)}</p>
+            <small>${formatDate(n.created_at)} · ${n.is_read ? 'Read' : 'New'}</small>
+          </button>`).join('') : '<div style="text-align:center;color:var(--muted);padding:20px">No notifications yet! New orders, seller submissions &amp; returns appear here.</div>'}
+      </div>
+    `;
+    $('#adm-enable-push', body)?.addEventListener('click', async () => {
+      const res = await Notification.requestPermission();
+      showToast(res === 'granted' ? '🔔 Browser alerts enabled!' : 'Permission denied in browser settings.');
+      openAdmNotifModal();
+    });
+    $('#adm-read-all', body)?.addEventListener('click', async () => {
+      await api('/api/notifications/read-all', { method: 'POST' });
+      updateAdmNotifBadge(0);
+      openAdmNotifModal();
+    });
+    $$('[data-adm-nid]', body).forEach(btn => btn.addEventListener('click', async () => {
+      try { await api(`/api/notifications/${btn.dataset.admNid}/read`, { method: 'PATCH' }); } catch {}
+      closeModal();
+      pollAdmNotifs(true);
+      const tab = btn.dataset.admNtab;
+      if (['overview', 'products', 'users', 'orders', 'support', 'reviews', 'email'].includes(tab)) {
+        state.tab = tab;
+        $$('.sidebar-nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+        loadTab();
+      }
+    }));
+  } catch (err) {
+    const body = $('#adm-notif-body');
+    if (body) body.innerHTML = `<div style="color:var(--red)">${esc(err.message)}</div>`;
+  }
+}
+
 function renderShell() {
   const navItems = [
     ['overview', '📊', 'Overview & Analytics'],
@@ -216,6 +333,9 @@ function renderShell() {
             <p id="topbar-sub">Real-time control over SHOPNEX products, staff accounts, and customer orders.</p>
           </div>
           <div class="topbar-actions">
+            <button class="btn btn-outline btn-sm adm-notif-btn" id="adm-notif-btn" title="Live Orders &amp; Staff Alerts">
+              🔔 Alerts <span class="adm-notif-badge" id="adm-notif-badge" hidden>0</span>
+            </button>
             <button class="btn btn-primary btn-sm" id="quick-create-staff">＋ Create Seller / Manager</button>
             <button class="btn btn-lime btn-sm" id="quick-add-product">＋ Add 3D Product</button>
           </div>
@@ -230,10 +350,12 @@ function renderShell() {
     $$('.sidebar-nav button').forEach(b => b.classList.toggle('active', b === btn));
     loadTab();
   }));
-  $('#admin-logout').addEventListener('click', () => logout(true));
+  $('#admin-logout').addEventListener('click', () => { if (admNotifTimer) { clearInterval(admNotifTimer); admNotifTimer = null; } logout(true); });
+  $('#adm-notif-btn').addEventListener('click', openAdmNotifModal);
   $('#quick-create-staff').addEventListener('click', () => openCreateStaffModal());
   $('#quick-add-product').addEventListener('click', () => openProductModal());
 
+  startAdmNotifPolling();
   loadTab();
 }
 

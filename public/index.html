@@ -15,7 +15,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css?v=20261220-realmap" />
+    <link rel="stylesheet" href="/styles.css?v=20261220-notif" />
   </head>
   <body>
     <div class="opening-splash" id="app-opening-splash" aria-hidden="true">
@@ -65,6 +65,10 @@
         </div>
 
         <div class="header-actions">
+          <button type="button" class="notif-bell-btn" id="notif-bell-btn" title="Live Order & Staff Notifications" hidden>
+            <span>🔔</span>
+            <span class="notif-badge" id="notif-badge" hidden>0</span>
+          </button>
           <button type="button" class="wallet-chip" id="wallet-chip" title="SHOPNEX Wallet (Return Refunds & Balance)" hidden>
             <span>💳</span>
             <strong id="wallet-balance-label">₹0</strong>
@@ -361,6 +365,6 @@
 
     <div id="overlay-root"></div>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
-    <script type="module" src="/app.js?v=20261220-wake"></script>
+    <script type="module" src="/app.js?v=20261220-notif"></script>
   </body>
 </html>
