@@ -1,5 +1,5 @@
 import { mount3DViewer, MODEL_3D_GROUPS } from '/engine3d.js?v=20261220-gallery';
-import { mountRealMap } from '/realmap.js?v=20261220-realmap';
+import { mountRealMap } from '/realmap.js?v=20261220-osm';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];

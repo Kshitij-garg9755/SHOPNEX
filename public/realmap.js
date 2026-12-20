@@ -1,7 +1,7 @@
-// Lightweight Web Mercator Real Street Map (OpenStreetMap + Carto Voyager tiles, zero CDN JS)
+// Lightweight Web Mercator Real Street Map (OpenStreetMap tiles, zero API key / zero CDN JS)
 
 const TILE_SIZE = 256;
-const SUBDOMAINS = ['a', 'b', 'c', 'd'];
+const SUBDOMAINS = ['a', 'b', 'c'];
 
 function clampLat(lat) {
   return Math.max(-85.05112878, Math.min(85.05112878, Number(lat) || 0));
@@ -27,15 +27,15 @@ function tileUrl(z, x, y) {
   const count = 2 ** z;
   const wx = ((x % count) + count) % count;
   if (y < 0 || y >= count) return '';
-  const s = SUBDOMAINS[(wx + y) % SUBDOMAINS.length];
-  return `https://${s}.basemaps.cartocdn.com/rastertiles/voyager/${z}/${wx}/${y}.png`;
+  return `https://tile.openstreetmap.org/${z}/${wx}/${y}.png`;
 }
 
 function fallbackTileUrl(z, x, y) {
   const count = 2 ** z;
   const wx = ((x % count) + count) % count;
   if (y < 0 || y >= count) return '';
-  return `https://tile.openstreetmap.org/${z}/${wx}/${y}.png`;
+  const s = SUBDOMAINS[(wx + y) % SUBDOMAINS.length];
+  return `https://${s}.tile.openstreetmap.fr/hot/${z}/${wx}/${y}.png`;
 }
 
 export function mountRealMap(container, initialOpts = {}) {
@@ -66,7 +66,7 @@ export function mountRealMap(container, initialOpts = {}) {
         <button type="button" class="rmap-btn" data-rmap-zoom="-1" title="Zoom out">－</button>
         <button type="button" class="rmap-btn" data-rmap-fit title="Fit Rider & Customer">⌖</button>
       </div>
-      <div class="rmap-attrib">© OpenStreetMap · CARTO</div>
+      <div class="rmap-attrib">© OpenStreetMap contributors</div>
     </div>
   `;
 

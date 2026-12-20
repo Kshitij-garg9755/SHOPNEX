@@ -1,6 +1,6 @@
 import { mount3DViewer, MODEL_3D_GROUPS } from '/engine3d.js?v=20261220-gallery';
 import { renderQrSvg } from '/qr.js';
-import { mountRealMap } from '/realmap.js?v=20261220-realmap';
+import { mountRealMap } from '/realmap.js?v=20261220-osm';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
