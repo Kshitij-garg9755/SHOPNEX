@@ -12,6 +12,7 @@ const state = {
   lastIssuedCreds: null,
   productSearch: '',
   productCategory: '',
+  productApprovalFilter: '',
   userRoleFilter: 'all',
   userSearch: '',
   orderStatusFilter: 'ALL',
@@ -288,8 +289,19 @@ async function renderOverview(content) {
           </div></div>`
         : ''));
 
+  const pendingBanner = d.products.pendingApproval > 0
+    ? `<div class="card" style="margin-bottom:14px;border-left:4px solid #f59e0b;background:#fffbeb"><div class="card-body" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+        <div>
+          <strong style="font-size:13px;color:#b45309">⏳ ${d.products.pendingApproval} Seller Product(s) Waiting for Admin Review</strong>
+          <div style="font-size:11px;color:#78350f">Seller ne naye products bheje hain — details check karein, zaroorat ho toh edit karein, aur Accept karke live list karein.</div>
+        </div>
+        <button class="btn btn-primary btn-sm" id="ov-review-pending">Review Pending Products →</button>
+      </div></div>`
+    : '';
+
   content.innerHTML = `
     ${dbBanner}
+    ${pendingBanner}
     <div class="kpi-grid">
       <div class="kpi-card">
         <small>TOTAL REVENUE (NON-CANCELLED)</small>
@@ -301,10 +313,10 @@ async function renderOverview(content) {
         <strong>${d.totalOrders}</strong>
         <span>${d.ordersByStatus.CONFIRMED || 0} Pending · ${d.ordersByStatus.DELIVERED || 0} Delivered</span>
       </div>
-      <div class="kpi-card ${d.products.lowStock > 0 ? 'warn' : ''}">
+      <div class="kpi-card ${(d.products.lowStock > 0 || d.products.pendingApproval > 0) ? 'warn' : ''}">
         <small>CATALOG PRODUCTS</small>
         <strong>${d.products.active} / ${d.products.total}</strong>
-        <span>${d.products.lowStock} Low Stock (&lt;10 units)</span>
+        <span>${d.products.pendingApproval ? `${d.products.pendingApproval} Pending Approval · ` : ''}${d.products.lowStock} Low Stock</span>
       </div>
       <div class="kpi-card">
         <small>ACCOUNTS &amp; STAFF</small>
@@ -358,7 +370,8 @@ async function renderOverview(content) {
     </div>
   `;
 
-  $('#ov-go-prod')?.addEventListener('click', () => { state.tab = 'products'; renderShell(); });
+  $('#ov-go-prod')?.addEventListener('click', () => { state.productApprovalFilter = ''; state.tab = 'products'; renderShell(); });
+  $('#ov-review-pending')?.addEventListener('click', () => { state.productApprovalFilter = 'PENDING'; state.tab = 'products'; renderShell(); });
   $('#ov-go-orders')?.addEventListener('click', () => { state.tab = 'orders'; renderShell(); });
   $('#ov-go-support')?.addEventListener('click', (e) => { e.preventDefault(); state.tab = 'support'; renderShell(); });
   $('#ov-sync-now')?.addEventListener('click', async (e) => {
@@ -381,8 +394,19 @@ async function renderProductsTab(content) {
   const data = await api('/api/admin/products');
   const sellers = data.sellers || [];
   const categories = [...new Set(data.products.map(p => p.category))];
+  const pendingCount = data.products.filter(p => p.approval_status === 'PENDING').length;
 
   content.innerHTML = `
+    ${pendingCount > 0 ? `
+      <div class="card" style="margin-bottom:14px;border-left:4px solid #f59e0b;background:#fffbeb">
+        <div class="card-body" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+          <div>
+            <strong style="font-size:13px;color:#b45309">⏳ ${pendingCount} Seller Submission(s) Pending Admin Approval</strong>
+            <div style="font-size:11px;color:#78350f">Ye products abhi live storefront par nahi dikh rahe. Sahi lage toh <strong>Accept &amp; List</strong> dabayein, ya <strong>Fix &amp; Review</strong> se edit karke list karein.</div>
+          </div>
+          <button class="btn btn-primary btn-sm" id="adm-filter-pending-btn">${state.productApprovalFilter === 'PENDING' ? 'Show All Products' : `Show Pending (${pendingCount})`}</button>
+        </div>
+      </div>` : ''}
     <div class="card">
       <div class="card-body">
         <div class="toolbar">
@@ -391,6 +415,12 @@ async function renderProductsTab(content) {
             <select class="select-input" id="adm-prod-cat">
               <option value="">All Categories</option>
               ${categories.map(c => `<option value="${esc(c)}" ${state.productCategory === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+            </select>
+            <select class="select-input" id="adm-prod-approval">
+              <option value="">All Approvals</option>
+              <option value="PENDING" ${state.productApprovalFilter === 'PENDING' ? 'selected' : ''}>⏳ Pending (${pendingCount})</option>
+              <option value="APPROVED" ${state.productApprovalFilter === 'APPROVED' ? 'selected' : ''}>✓ Approved / Live</option>
+              <option value="REJECTED" ${state.productApprovalFilter === 'REJECTED' ? 'selected' : ''}>✕ Rejected</option>
             </select>
           </div>
           <button class="btn btn-primary" id="adm-add-prod-btn">＋ Add New 3D Product</button>
@@ -410,10 +440,32 @@ async function renderProductsTab(content) {
       const q = state.productSearch.trim().toLowerCase();
       if (q && !`${p.title} ${p.brand} ${p.category} ${p.seller_name || ''}`.toLowerCase().includes(q)) return false;
       if (state.productCategory && p.category !== state.productCategory) return false;
+      if (state.productApprovalFilter && (p.approval_status || 'APPROVED') !== state.productApprovalFilter) return false;
       return true;
     });
     const tbody = $('#adm-prod-tbody', content);
-    tbody.innerHTML = filtered.length ? filtered.map(p => `
+    tbody.innerHTML = filtered.length ? filtered.map(p => {
+      const st = p.approval_status || 'APPROVED';
+      const isPending = st === 'PENDING';
+      const isRejected = st === 'REJECTED';
+      const statusHtml = isPending
+        ? '<span class="pill pill-amber">⏳ PENDING REVIEW</span>'
+        : isRejected
+          ? `<span class="pill pill-red">✕ REJECTED</span>${p.review_note ? `<div style="font-size:10px;color:var(--red);margin-top:3px;max-width:140px">${esc(p.review_note)}</div>` : ''}`
+          : `<span class="pill ${p.is_active ? 'pill-green' : 'pill-red'}">${p.is_active ? 'ACTIVE' : 'HIDDEN'}</span>`;
+      const actionsHtml = (isPending || isRejected)
+        ? `
+            <button class="btn btn-primary btn-sm" data-approve-prod="${p.id}">✓ Accept &amp; List</button>
+            <button class="btn btn-outline btn-sm" data-edit-prod="${p.id}">✏️ Fix &amp; Review</button>
+            ${isPending ? `<button class="btn btn-outline btn-sm" style="color:var(--red);border-color:#fca5a5" data-reject-prod="${p.id}">✕ Reject</button>` : ''}
+            <button class="btn btn-danger btn-sm" data-del-prod="${p.id}">Delete</button>
+          `
+        : `
+            <button class="btn btn-outline btn-sm" data-edit-prod="${p.id}">Edit</button>
+            <button class="btn btn-outline btn-sm" data-vis-prod="${p.id}" data-next="${!p.is_active}">${p.is_active ? 'Hide' : 'Publish'}</button>
+            <button class="btn btn-danger btn-sm" data-del-prod="${p.id}">Delete</button>
+          `;
+      return `
       <tr>
         <td>
           <div class="prod-cell">
@@ -434,20 +486,27 @@ async function renderProductsTab(content) {
             <button data-stock-delta="5" data-pid="${p.id}" data-cur="${p.stock}">+5</button>
           </div>
         </td>
-        <td><span class="pill ${p.is_active ? 'pill-green' : 'pill-red'}">${p.is_active ? 'ACTIVE' : 'HIDDEN'}</span></td>
-        <td>
-          <div style="display:flex;gap:5px;flex-wrap:wrap">
-            <button class="btn btn-outline btn-sm" data-edit-prod="${p.id}">Edit</button>
-            <button class="btn btn-outline btn-sm" data-vis-prod="${p.id}" data-next="${!p.is_active}">${p.is_active ? 'Hide' : 'Publish'}</button>
-            <button class="btn btn-danger btn-sm" data-del-prod="${p.id}">Delete</button>
-          </div>
-        </td>
-      </tr>`).join('') : '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px">No products match your filter.</td></tr>';
+        <td>${statusHtml}</td>
+        <td><div style="display:flex;gap:5px;flex-wrap:wrap">${actionsHtml}</div></td>
+      </tr>`;
+    }).join('') : '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px">No products match your filter.</td></tr>';
 
     $$('[data-stock-delta]', tbody).forEach(btn => btn.addEventListener('click', async () => {
       const next = Math.max(0, Number(btn.dataset.cur) + Number(btn.dataset.stockDelta));
       await api(`/api/admin/products/${btn.dataset.pid}/stock`, { method: 'PATCH', body: JSON.stringify({ stock: next }) });
       showToast(`Stock updated to ${next}`);
+      renderProductsTab(content);
+    }));
+    $$('[data-approve-prod]', tbody).forEach(btn => btn.addEventListener('click', async () => {
+      await api(`/api/admin/products/${btn.dataset.approveProd}/approval`, { method: 'PATCH', body: JSON.stringify({ status: 'APPROVED' }) });
+      showToast('✓ Product approved and listed live on storefront!');
+      renderProductsTab(content);
+    }));
+    $$('[data-reject-prod]', tbody).forEach(btn => btn.addEventListener('click', async () => {
+      const note = window.prompt('Rejection / correction note for Seller (optional):', 'Please verify price, image or product details.');
+      if (note === null) return;
+      await api(`/api/admin/products/${btn.dataset.rejectProd}/approval`, { method: 'PATCH', body: JSON.stringify({ status: 'REJECTED', note }) });
+      showToast('Product marked rejected with feedback for Seller.');
       renderProductsTab(content);
     }));
     $$('[data-edit-prod]', tbody).forEach(btn => btn.addEventListener('click', () => {
@@ -470,6 +529,11 @@ async function renderProductsTab(content) {
   paintRows();
   $('#adm-prod-search').addEventListener('input', (e) => { state.productSearch = e.target.value; paintRows(); });
   $('#adm-prod-cat').addEventListener('change', (e) => { state.productCategory = e.target.value; paintRows(); });
+  $('#adm-prod-approval').addEventListener('change', (e) => { state.productApprovalFilter = e.target.value; paintRows(); });
+  $('#adm-filter-pending-btn')?.addEventListener('click', () => {
+    state.productApprovalFilter = state.productApprovalFilter === 'PENDING' ? '' : 'PENDING';
+    renderProductsTab(content);
+  });
   $('#adm-add-prod-btn').addEventListener('click', () => openProductModal(null, sellers));
 }
 
@@ -479,14 +543,16 @@ async function openProductModal(product = null, sellersList = null) {
     try { sellers = (await api('/api/admin/products')).sellers || []; } catch { sellers = []; }
   }
   const editing = Boolean(product);
+  const needsReview = editing && (product.approval_status === 'PENDING' || product.approval_status === 'REJECTED');
   const models = ['headphones', 'phone', 'laptop', 'watch', 'band', 'sneaker', 'speaker', 'camera', 'backpack', 'lamp', 'skincare', 'box'];
 
   openModal(`
     <div class="modal-head">
-      <h2>${editing ? 'Edit Product & 3D Model' : 'Create New 3D Product'}</h2>
+      <h2>${needsReview ? 'Review Seller Product & Publish' : editing ? 'Edit Product & 3D Model' : 'Create New 3D Product'}</h2>
       <button class="close-btn" aria-label="Close">×</button>
     </div>
     <div class="modal-body">
+      ${needsReview ? `<div style="margin-bottom:12px;padding:10px 12px;border-radius:9px;background:#fffbeb;border:1px solid #fcd34d;font-size:12px;color:#92400e"><strong>⏳ Seller Submission Review:</strong> Details check karein — agar kuch galat ho toh yahan thik karke neeche <strong>Save Fix &amp; List Live</strong> dabayein.</div>` : ''}
       <div class="adm-prod-modal-grid">
         <form class="form-stack" id="adm-prod-form">
           <div class="form-grid">
@@ -518,7 +584,7 @@ async function openProductModal(product = null, sellersList = null) {
           <div class="field"><label>Image URL</label><input name="image" type="url" required value="${esc(product?.image || 'https://images.unsplash.com/photo-1546435770-a3e426bf472b?auto=format&fit=crop&w=900&q=85')}" /></div>
           <div class="field"><label>Flipkart Affiliate / Product URL (Optional — enables "Buy on Flipkart ↗")</label><input name="flipkartUrl" type="url" value="${esc(product?.flipkart_url || '')}" placeholder="https://www.flipkart.com/..." /></div>
           <div class="form-error" id="adm-prod-err"></div>
-          <button class="btn btn-primary" type="submit" style="height:42px">${editing ? 'Save Product Changes' : 'Publish Product to Storefront →'}</button>
+          <button class="btn btn-primary" type="submit" style="height:42px">${needsReview ? '✓ Save Fix & List Live →' : editing ? 'Save Product Changes' : 'Publish Product to Storefront →'}</button>
         </form>
 
         <div>
@@ -546,10 +612,11 @@ async function openProductModal(product = null, sellersList = null) {
     body.stock = Number(body.stock);
     body.deliveryCharge = body.deliveryCharge === '' ? null : Number(body.deliveryCharge);
     body.sellerId = Number(body.sellerId) || null;
+    if (needsReview) body.approve = true;
     try {
       await api(editing ? `/api/products/${product.id}` : '/api/products', { method: editing ? 'PUT' : 'POST', body: JSON.stringify(body) });
       closeModal();
-      showToast(editing ? 'Product updated!' : 'Product published!');
+      showToast(needsReview ? '✓ Product fixed, approved & listed live!' : editing ? 'Product updated!' : 'Product published!');
       if (state.tab === 'products') loadTab();
       else { state.tab = 'products'; renderShell(); }
     } catch (err) {

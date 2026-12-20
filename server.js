@@ -271,6 +271,8 @@ addColumnIfMissing('products', 'highlights_json', "TEXT NOT NULL DEFAULT '[]'");
 addColumnIfMissing('products', 'assured', 'INTEGER NOT NULL DEFAULT 1');
 addColumnIfMissing('products', 'flipkart_url', "TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('products', 'delivery_charge', 'REAL');
+addColumnIfMissing('products', 'approval_status', "TEXT NOT NULL DEFAULT 'APPROVED'");
+addColumnIfMissing('products', 'review_note', "TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('orders', 'discount', 'REAL NOT NULL DEFAULT 0');
 addColumnIfMissing('orders', 'coupon_code', "TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('orders', 'external_ref', "TEXT NOT NULL DEFAULT ''");
@@ -941,6 +943,8 @@ const productRow = (row) => ({
   stock: Number(row.stock),
   reviews: Number(row.reviews),
   assured: Boolean(row.assured ?? 1),
+  approval_status: row.approval_status || 'APPROVED',
+  review_note: row.review_note || '',
   delivery_charge: row.delivery_charge === null || row.delivery_charge === undefined || row.delivery_charge === '' ? null : Number(row.delivery_charge),
   colors: safeParseArray(row.colors_json, [{ name: 'Royal Blue', hex: '#2874f0' }, { name: 'Obsidian', hex: '#1e2638' }]),
   specs: safeParseArray(row.specs_json, []),
@@ -1084,7 +1088,7 @@ function queryShoppingAssistant(rawText) {
     if (word.length >= 3 && !/^\d+k?$/.test(word) && !stopWords.has(word)) matchedTokens.add(word);
   }
 
-  const allProds = db.prepare('SELECT * FROM products WHERE is_active=1 ORDER BY stock DESC, rating DESC').all().map(productRow);
+  const allProds = db.prepare("SELECT * FROM products WHERE is_active=1 AND COALESCE(approval_status,'APPROVED')='APPROVED' ORDER BY stock DESC, rating DESC").all().map(productRow);
   const scored = allProds.map(p => {
     const core = `${p.title} ${p.brand} ${p.category} ${p.model3d}`.toLowerCase();
     const desc = String(p.description || '').toLowerCase();
@@ -1212,20 +1216,20 @@ async function api(req, res, url) {
   if (path === '/api/products' && method === 'GET') {
     const term = text(url.searchParams.get('q') || '', 90);
     const category = text(url.searchParams.get('category') || '', 60);
-    const rows = db.prepare(`SELECT id,title,brand,description,price,mrp,category,rating,reviews,stock,image,badge,model3d,colors_json,specs_json,highlights_json,assured,flipkart_url,delivery_charge
-      FROM products WHERE is_active=1 AND (?='' OR category=?) AND (?='' OR title LIKE ? OR description LIKE ? OR category LIKE ? OR brand LIKE ?)
+    const rows = db.prepare(`SELECT id,title,brand,description,price,mrp,category,rating,reviews,stock,image,badge,model3d,colors_json,specs_json,highlights_json,assured,flipkart_url,delivery_charge,approval_status,review_note
+      FROM products WHERE is_active=1 AND COALESCE(approval_status,'APPROVED')='APPROVED' AND (?='' OR category=?) AND (?='' OR title LIKE ? OR description LIKE ? OR category LIKE ? OR brand LIKE ?)
       ORDER BY created_at DESC,id`).all(category, category, term, `%${term}%`, `%${term}%`, `%${term}%`, `%${term}%`);
     return sendJson(res, 200, {
       products: rows.map(productRow),
-      categories: [...new Set(db.prepare('SELECT category FROM products WHERE is_active=1 ORDER BY category').all().map(x => x.category))],
+      categories: [...new Set(db.prepare("SELECT category FROM products WHERE is_active=1 AND COALESCE(approval_status,'APPROVED')='APPROVED' ORDER BY category").all().map(x => x.category))],
     });
   }
 
   const singleProductMatch = path.match(/^\/api\/products\/(\d+)$/);
   if (singleProductMatch && method === 'GET') {
     const id = Number(singleProductMatch[1]);
-    const row = db.prepare(`SELECT id,title,brand,description,price,mrp,category,rating,reviews,stock,image,badge,model3d,colors_json,specs_json,highlights_json,assured,flipkart_url,delivery_charge
-      FROM products WHERE id=? AND is_active=1`).get(id);
+    const row = db.prepare(`SELECT id,title,brand,description,price,mrp,category,rating,reviews,stock,image,badge,model3d,colors_json,specs_json,highlights_json,assured,flipkart_url,delivery_charge,approval_status,review_note
+      FROM products WHERE id=? AND is_active=1 AND COALESCE(approval_status,'APPROVED')='APPROVED'`).get(id);
     if (!row) return fail(res, 404, 'Product not found.');
     const reviews = db.prepare('SELECT id,user_name,rating,title,comment,verified_purchase,created_at FROM reviews WHERE product_id=? ORDER BY created_at DESC LIMIT 30').all(id);
     return sendJson(res, 200, { product: productRow(row), reviews });
@@ -1576,7 +1580,7 @@ async function api(req, res, url) {
     if (path === '/api/admin/overview' && method === 'GET') {
       const revenueRow = db.prepare("SELECT COUNT(*) AS count, COALESCE(SUM(total),0) AS sales FROM orders WHERE status!='CANCELLED'").get();
       const statusRows = db.prepare('SELECT status, COUNT(*) AS count FROM orders GROUP BY status').all();
-      const productStats = db.prepare('SELECT COUNT(*) AS total, SUM(CASE WHEN is_active=1 THEN 1 ELSE 0 END) AS active, SUM(CASE WHEN stock < 10 AND is_active=1 THEN 1 ELSE 0 END) AS low_stock FROM products').get();
+      const productStats = db.prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN is_active=1 THEN 1 ELSE 0 END) AS active, SUM(CASE WHEN stock < 10 AND is_active=1 THEN 1 ELSE 0 END) AS low_stock, SUM(CASE WHEN COALESCE(approval_status,'APPROVED')='PENDING' THEN 1 ELSE 0 END) AS pending_approval FROM products").get();
       const userStats = db.prepare('SELECT role, COUNT(*) AS count FROM users GROUP BY role').all();
       const catStats = db.prepare('SELECT category, COUNT(*) AS products, COALESCE(SUM(stock),0) AS stock FROM products WHERE is_active=1 GROUP BY category ORDER BY products DESC').all();
       const lowStockList = db.prepare('SELECT id,title,category,price,stock,image FROM products WHERE stock < 15 AND is_active=1 ORDER BY stock ASC LIMIT 8').all();
@@ -1586,7 +1590,12 @@ async function api(req, res, url) {
         revenue: Number(revenueRow.sales),
         totalOrders: Number(revenueRow.count),
         ordersByStatus: Object.fromEntries(statusRows.map(r => [r.status, Number(r.count)])),
-        products: { total: Number(productStats.total || 0), active: Number(productStats.active || 0), lowStock: Number(productStats.low_stock || 0) },
+        products: {
+          total: Number(productStats.total || 0),
+          active: Number(productStats.active || 0),
+          lowStock: Number(productStats.low_stock || 0),
+          pendingApproval: Number(productStats.pending_approval || 0),
+        },
         usersByRole: Object.fromEntries(userStats.map(r => [r.role, Number(r.count)])),
         categories: catStats,
         lowStockList,
@@ -1598,9 +1607,29 @@ async function api(req, res, url) {
 
     if (path === '/api/admin/products' && method === 'GET') {
       const rows = db.prepare(`SELECT p.*, u.name AS seller_name, u.email AS seller_email
-        FROM products p LEFT JOIN users u ON u.id=p.seller_id ORDER BY p.created_at DESC, p.id DESC`).all();
+        FROM products p LEFT JOIN users u ON u.id=p.seller_id
+        ORDER BY CASE WHEN COALESCE(p.approval_status,'APPROVED')='PENDING' THEN 0 ELSE 1 END, p.created_at DESC, p.id DESC`).all();
       const sellers = db.prepare("SELECT id,name,email,is_active FROM users WHERE role='seller' ORDER BY name").all();
-      return sendJson(res, 200, { products: rows.map(productRow), sellers });
+      const products = rows.map(productRow);
+      const pendingCount = products.filter(p => p.approval_status === 'PENDING').length;
+      return sendJson(res, 200, { products, sellers, pendingCount });
+    }
+
+    const adminProdApproval = path.match(/^\/api\/admin\/products\/(\d+)\/approval$/);
+    if (adminProdApproval && method === 'PATCH') {
+      const id = Number(adminProdApproval[1]);
+      const prod = db.prepare('SELECT id FROM products WHERE id=?').get(id);
+      if (!prod) return fail(res, 404, 'Product not found.');
+      const body = await readBody(req);
+      const nextStatus = String(body.status || '').toUpperCase();
+      if (!['APPROVED', 'REJECTED', 'PENDING'].includes(nextStatus)) {
+        return fail(res, 400, 'Choose APPROVED, REJECTED, or PENDING.');
+      }
+      const note = nextStatus === 'APPROVED' ? '' : text(body.note, 300);
+      const nextActive = nextStatus === 'APPROVED' ? 1 : 0;
+      db.prepare('UPDATE products SET approval_status=?, is_active=?, review_note=? WHERE id=?')
+        .run(nextStatus, nextActive, note, id);
+      return sendJson(res, 200, { ok: true, approvalStatus: nextStatus, isActive: Boolean(nextActive) });
     }
 
     const adminProdStock = path.match(/^\/api\/admin\/products\/(\d+)\/stock$/);
@@ -2382,6 +2411,9 @@ async function api(req, res, url) {
     }
     const productSql = user.role === 'seller' ? 'SELECT COUNT(*) AS count FROM products WHERE seller_id=? AND is_active=1' : 'SELECT COUNT(*) AS count FROM products WHERE is_active=1';
     const productCount = user.role === 'seller' ? db.prepare(productSql).get(user.id).count : db.prepare(productSql).get().count;
+    const pendingProducts = user.role === 'seller'
+      ? Number(db.prepare("SELECT COUNT(*) AS count FROM products WHERE seller_id=? AND COALESCE(approval_status,'APPROVED')='PENDING'").get(user.id).count)
+      : Number(db.prepare("SELECT COUNT(*) AS count FROM products WHERE COALESCE(approval_status,'APPROVED')='PENDING'").get().count);
     const orders = user.role === 'seller'
       ? db.prepare(`SELECT COUNT(DISTINCT o.id) AS count,COALESCE(SUM(i.price*i.quantity),0) AS sales FROM orders o JOIN order_items i ON i.order_id=o.id JOIN products p ON p.id=i.product_id WHERE p.seller_id=? AND o.status!='CANCELLED'`).get(user.id)
       : db.prepare("SELECT COUNT(*) AS count,COALESCE(SUM(total),0) AS sales FROM orders WHERE status!='CANCELLED'").get();
@@ -2389,7 +2421,7 @@ async function api(req, res, url) {
     const openTickets = ['admin', 'manager'].includes(user.role)
       ? db.prepare("SELECT COUNT(*) AS count FROM support_tickets WHERE status!='RESOLVED'").get().count
       : 0;
-    return sendJson(res, 200, { role: user.role, products: productCount, orders: Number(orders.count), sales: Number(orders.sales), customers, openTickets: Number(openTickets) });
+    return sendJson(res, 200, { role: user.role, products: productCount, pendingProducts, orders: Number(orders.count), sales: Number(orders.sales), customers, openTickets: Number(openTickets) });
   }
   if (path === '/api/users' && method === 'GET') {
     if (!user || user.role !== 'admin') return fail(res, user ? 403 : 401, 'Admin access is required.');
@@ -2408,8 +2440,8 @@ async function api(req, res, url) {
   if (path === '/api/my-products' && method === 'GET') {
     if (!user || !['seller', 'manager', 'admin'].includes(user.role)) return fail(res, user ? 403 : 401, 'Seller or staff access is required.');
     const rows = user.role === 'seller'
-      ? db.prepare('SELECT id,title,brand,description,price,mrp,category,rating,reviews,stock,image,badge,model3d,colors_json,specs_json,highlights_json,assured,flipkart_url,delivery_charge,is_active,seller_id FROM products WHERE seller_id=? ORDER BY created_at DESC').all(user.id)
-      : db.prepare('SELECT id,title,brand,description,price,mrp,category,rating,reviews,stock,image,badge,model3d,colors_json,specs_json,highlights_json,assured,flipkart_url,delivery_charge,is_active,seller_id FROM products ORDER BY created_at DESC').all();
+      ? db.prepare('SELECT id,title,brand,description,price,mrp,category,rating,reviews,stock,image,badge,model3d,colors_json,specs_json,highlights_json,assured,flipkart_url,delivery_charge,approval_status,review_note,is_active,seller_id FROM products WHERE seller_id=? ORDER BY created_at DESC, id DESC').all(user.id)
+      : db.prepare('SELECT id,title,brand,description,price,mrp,category,rating,reviews,stock,image,badge,model3d,colors_json,specs_json,highlights_json,assured,flipkart_url,delivery_charge,approval_status,review_note,is_active,seller_id FROM products ORDER BY created_at DESC, id DESC').all();
     return sendJson(res, 200, { products: rows.map(productRow) });
   }
 
@@ -2417,12 +2449,19 @@ async function api(req, res, url) {
   const productVisibilityMatch = path.match(/^\/api\/products\/(\d+)\/visibility$/);
   if (productVisibilityMatch && method === 'PATCH') {
     if (!user || !['seller', 'manager', 'admin'].includes(user.role)) return fail(res, user ? 403 : 401, 'Seller or staff access is required.');
-    const id = Number(productVisibilityMatch[1]); const product = db.prepare('SELECT seller_id FROM products WHERE id=?').get(id);
+    const id = Number(productVisibilityMatch[1]); const product = db.prepare("SELECT seller_id, COALESCE(approval_status,'APPROVED') AS approval_status FROM products WHERE id=?").get(id);
     if (!product) return fail(res, 404, 'Product not found.');
     if (!canManageAnyProduct(user) && product.seller_id !== user.id) return fail(res, 403, 'You can only manage your own products.');
     const body = await readBody(req); const active = body.active === true ? 1 : body.active === false ? 0 : null;
     if (active === null) return fail(res, 400, 'Choose whether this product should be active.');
-    db.prepare('UPDATE products SET is_active=? WHERE id=?').run(active, id);
+    if (!canManageAnyProduct(user) && active === 1 && product.approval_status !== 'APPROVED') {
+      return fail(res, 403, 'Admin approval is required before this product can be listed live.');
+    }
+    if (canManageAnyProduct(user) && active === 1) {
+      db.prepare("UPDATE products SET is_active=1, approval_status='APPROVED', review_note='' WHERE id=?").run(id);
+    } else {
+      db.prepare('UPDATE products SET is_active=? WHERE id=?').run(active, id);
+    }
     return sendJson(res, 200, { ok: true });
   }
   if ((path === '/api/products' && method === 'POST') || (productMatch && ['PUT', 'DELETE'].includes(method))) {
@@ -2447,22 +2486,38 @@ async function api(req, res, url) {
           owner = null; // platform-owned product
         }
       }
+      const isSellerSubmission = user.role === 'seller';
+      const initialActive = isSellerSubmission ? 0 : 1;
+      const initialApproval = isSellerSubmission ? 'PENDING' : 'APPROVED';
       const dcVal = p.delivery_charge === null ? null : Math.round(p.delivery_charge);
-      const result = db.prepare(`INSERT INTO products(seller_id,title,brand,description,price,mrp,category,stock,image,badge,model3d,assured,flipkart_url,delivery_charge)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(owner, p.title, p.brand, p.description, p.price, p.mrp, p.category, p.stock, p.image, p.badge, p.model3d, p.assured, p.flipkart_url, dcVal);
-      return sendJson(res, 201, { id: result.lastInsertRowid });
+      const result = db.prepare(`INSERT INTO products(seller_id,title,brand,description,price,mrp,category,stock,image,badge,model3d,assured,flipkart_url,delivery_charge,is_active,approval_status,review_note)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(owner, p.title, p.brand, p.description, p.price, p.mrp, p.category, p.stock, p.image, p.badge, p.model3d, p.assured, p.flipkart_url, dcVal, initialActive, initialApproval, '');
+      return sendJson(res, 201, { id: result.lastInsertRowid, approvalStatus: initialApproval });
     }
-    const id = Number(productMatch[1]); const existing = db.prepare('SELECT seller_id FROM products WHERE id=?').get(id);
+    const id = Number(productMatch[1]); const existing = db.prepare("SELECT seller_id,is_active,COALESCE(approval_status,'APPROVED') AS approval_status,review_note FROM products WHERE id=?").get(id);
     if (!existing) return fail(res, 404, 'Product not found.');
     if (!canManageAnyProduct(user) && existing.seller_id !== user.id) return fail(res, 403, 'You can only manage your own products.');
     let nextSellerId = existing.seller_id;
-    if (canManageAnyProduct(user) && body.sellerId !== undefined) {
-      nextSellerId = Number(body.sellerId) > 0 ? Number(body.sellerId) : null;
+    let nextApproval = existing.approval_status;
+    let nextActive = existing.is_active;
+    let nextNote = existing.review_note || '';
+    if (canManageAnyProduct(user)) {
+      if (body.sellerId !== undefined) nextSellerId = Number(body.sellerId) > 0 ? Number(body.sellerId) : null;
+      if (body.approve === true) {
+        nextApproval = 'APPROVED';
+        nextActive = 1;
+        nextNote = '';
+      }
+    } else {
+      // Seller edits require Admin re-approval before going live
+      nextApproval = 'PENDING';
+      nextActive = 0;
+      nextNote = '';
     }
     const dcVal = p.delivery_charge === null ? null : Math.round(p.delivery_charge);
-    db.prepare(`UPDATE products SET seller_id=?,title=?,brand=?,description=?,price=?,mrp=?,category=?,stock=?,image=?,badge=?,model3d=?,assured=?,flipkart_url=?,delivery_charge=? WHERE id=?`)
-      .run(nextSellerId, p.title, p.brand, p.description, p.price, p.mrp, p.category, p.stock, p.image, p.badge, p.model3d, p.assured, p.flipkart_url, dcVal, id);
-    return sendJson(res, 200, { ok: true });
+    db.prepare(`UPDATE products SET seller_id=?,title=?,brand=?,description=?,price=?,mrp=?,category=?,stock=?,image=?,badge=?,model3d=?,assured=?,flipkart_url=?,delivery_charge=?,is_active=?,approval_status=?,review_note=? WHERE id=?`)
+      .run(nextSellerId, p.title, p.brand, p.description, p.price, p.mrp, p.category, p.stock, p.image, p.badge, p.model3d, p.assured, p.flipkart_url, dcVal, nextActive, nextApproval, nextNote, id);
+    return sendJson(res, 200, { ok: true, approvalStatus: nextApproval });
   }
   return fail(res, 404, 'API route not found.');
 }
