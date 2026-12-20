@@ -207,11 +207,21 @@ function renderModel3dOptions(selected = 'box') {
   return MODEL_3D_GROUPS.map(g => `<optgroup label="${escapeHTML(g.label)}">${g.items.map(item => `<option value="${escapeHTML(item.id)}" ${selected === item.id ? 'selected' : ''}>${escapeHTML(item.label)}</option>`).join('')}</optgroup>`).join('');
 }
 
+function syncWallet(balance) {
+  const val = Math.max(0, Number(balance) || 0);
+  if (state.user) state.user.walletBalance = val;
+  const label = $('#wallet-balance-label');
+  if (label) label.textContent = money(val);
+}
+
 function renderHeaderAccount(user) {
   const iconEl = $('#account-button .action-icon');
   const ordersBtn = $('#orders-shortcut');
   const sellerBtn = $('#seller-link');
+  const walletChip = $('#wallet-chip');
+  if (walletChip) walletChip.hidden = !user;
   if (user) {
+    syncWallet(user.walletBalance ?? 0);
     $('#account-eyebrow').textContent = `HELLO, ${user.name.split(' ')[0].toUpperCase()}`;
     $('#account-label').textContent = roleNames[user.role] || 'My account';
     if (iconEl) {
@@ -1127,15 +1137,20 @@ async function openCheckout(rows, subtotal) {
   let couponCode = '';
   let couponDiscount = 0;
   let useCoins = false;
-  const walletBalance = Math.max(0, Number(state.user?.superCoins ?? state.superCoins ?? 0));
+  let useCashWallet = Number(state.user?.walletBalance || 0) > 0;
+  const coinsBal = Math.max(0, Number(state.user?.superCoins ?? state.superCoins ?? 0));
+  const cashWalletBal = Math.max(0, Number(state.user?.walletBalance ?? 0));
 
   const calcTotals = () => {
     const afterCoupon = Math.max(0, subtotal - couponDiscount);
-    const maxCoins = Math.min(walletBalance, Math.floor(afterCoupon * 0.5));
+    const maxCoins = Math.min(coinsBal, Math.floor(afterCoupon * 0.5));
     const coinsUsed = useCoins ? maxCoins : 0;
     const afterCoins = Math.max(0, afterCoupon - coinsUsed);
     const shipping = calcShipping(afterCoupon, rows);
-    return { afterCoupon, maxCoins, coinsUsed, shipping, total: afterCoins + shipping };
+    const grossTotal = Number((afterCoins + shipping).toFixed(2));
+    const walletUsed = useCashWallet ? Number(Math.min(cashWalletBal, grossTotal).toFixed(2)) : 0;
+    const total = Number(Math.max(0, grossTotal - walletUsed).toFixed(2));
+    return { afterCoupon, maxCoins, coinsUsed, shipping, grossTotal, walletUsed, total };
   };
 
   showOverlay(`<section class="modal wide" role="dialog" aria-modal="true" aria-label="Checkout">
@@ -1164,17 +1179,28 @@ async function openCheckout(rows, subtotal) {
 
         <div class="coins-wallet-box">
           <label class="coins-wallet-toggle">
-            <input type="checkbox" id="redeem-coins-toggle" ${walletBalance < 1 ? 'disabled' : ''} />
+            <input type="checkbox" id="redeem-coins-toggle" ${coinsBal < 1 ? 'disabled' : ''} />
             <div>
               <strong>🪙 Pay using SHOPNEX SuperCoins Wallet</strong>
               <small id="coins-wallet-sub"></small>
             </div>
           </label>
-          <span class="coins-bal-pill">Balance: ${walletBalance} 🪙</span>
+          <span class="coins-bal-pill">Balance: ${coinsBal} 🪙</span>
         </div>
 
-        <div class="form-field">
-          <label>Select Payment Method</label>
+        <div class="coins-wallet-box cash-wallet-box">
+          <label class="coins-wallet-toggle">
+            <input type="checkbox" id="use-cash-wallet-toggle" ${cashWalletBal <= 0 ? 'disabled' : (useCashWallet ? 'checked' : '')} />
+            <div>
+              <strong>💳 Use SHOPNEX Wallet Balance (Return Refunds)</strong>
+              <small id="cash-wallet-sub"></small>
+            </div>
+          </label>
+          <span class="coins-bal-pill">Wallet: ${money(cashWalletBal)}</span>
+        </div>
+
+        <div class="form-field" id="payment-method-wrap">
+          <label>Select Payment Method <small id="remaining-pay-hint" style="color:var(--blue);font-weight:700"></small></label>
           <div class="payment-options">
             <label class="payment-option"><input type="radio" name="paymentMethod" value="UPI" checked /> 📱 UPI QR (GPay / PhonePe / Paytm)</label>
             <label class="payment-option"><input type="radio" name="paymentMethod" value="CARD" /> 💳 Credit / Debit Card</label>
@@ -1185,7 +1211,7 @@ async function openCheckout(rows, subtotal) {
 
         <div class="checkout-total-box" id="checkout-summary-box"></div>
         <div class="form-error" id="checkout-error"></div>
-        <button class="button button-orange full-button" type="submit">Proceed to Payment →</button>
+        <button class="button button-orange full-button" id="checkout-submit-btn" type="submit">Proceed to Payment →</button>
       </form>
     </div></section>`, true);
 
@@ -1193,22 +1219,40 @@ async function openCheckout(rows, subtotal) {
     const t = calcTotals();
     const coinSub = $('#coins-wallet-sub');
     if (coinSub) {
-      coinSub.textContent = walletBalance < 1
+      coinSub.textContent = coinsBal < 1
         ? 'Place orders or review products to earn SuperCoins (1 Coin = ₹1).'
         : `Redeem up to ${t.maxCoins} SuperCoins & save ${money(t.maxCoins)} instantly (1 Coin = ₹1).`;
     }
+    const cashSub = $('#cash-wallet-sub');
+    if (cashSub) {
+      cashSub.textContent = cashWalletBal <= 0
+        ? 'Returned order refunds credited by Admin appear here to spend 100%.'
+        : `Apply ${money(t.walletUsed)} from your Wallet towards this order.`;
+    }
+    const payWrap = $('#payment-method-wrap');
+    const remHint = $('#remaining-pay-hint');
+    const submitBtn = $('#checkout-submit-btn');
+    if (payWrap) payWrap.hidden = t.total <= 0;
+    if (remHint) remHint.textContent = t.walletUsed > 0 && t.total > 0 ? `(For remaining ${money(t.total)})` : '';
+    if (submitBtn) submitBtn.textContent = t.total <= 0 ? `💳 Pay ${money(t.walletUsed)} via Wallet · Place Order →` : 'Proceed to Payment →';
+
     $('#checkout-summary-box').innerHTML = `
       <div><span>Items (${rows.reduce((s, r) => s + r.quantity, 0)})</span><strong>${money(subtotal)}</strong></div>
       ${couponDiscount ? `<div><span style="color:var(--green)">Coupon (${escapeHTML(couponCode)})</span><strong style="color:var(--green)">−${money(couponDiscount)}</strong></div>` : ''}
       ${t.coinsUsed ? `<div><span style="color:#b45309">SuperCoins Redeemed (${t.coinsUsed} 🪙)</span><strong style="color:#b45309">−${money(t.coinsUsed)}</strong></div>` : ''}
       <div><span>Express Delivery</span><strong>${t.shipping ? money(t.shipping) : 'FREE'}</strong></div>
-      <div><span>Total Payable</span><strong>${money(t.total)}</strong></div>
+      ${t.walletUsed > 0 ? `<div><span style="color:#15803d">SHOPNEX Wallet Applied 💳</span><strong style="color:#15803d">−${money(t.walletUsed)}</strong></div>` : ''}
+      <div><span>${t.walletUsed > 0 ? 'Remaining Payable' : 'Total Payable'}</span><strong>${money(t.total)}</strong></div>
     `;
   }
   refreshSummary();
 
   $('#redeem-coins-toggle')?.addEventListener('change', (e) => {
     useCoins = Boolean(e.target.checked);
+    refreshSummary();
+  });
+  $('#use-cash-wallet-toggle')?.addEventListener('change', (e) => {
+    useCashWallet = Boolean(e.target.checked);
     refreshSummary();
   });
 
@@ -1235,11 +1279,13 @@ async function openCheckout(rows, subtotal) {
         paymentRef,
         couponCode,
         redeemCoins: t.coinsUsed,
+        useWallet: t.walletUsed,
         items: rows.map(row => ({ id: row.product.id, quantity: row.quantity })),
       }),
     });
     state.cart = {};
     persistCart();
+    if (typeof result.walletBalance === 'number') syncWallet(result.walletBalance);
     if (typeof result.superCoins === 'number') {
       if (state.user) state.user.superCoins = result.superCoins;
       syncCoins(result.superCoins);
@@ -1255,13 +1301,13 @@ async function openCheckout(rows, subtotal) {
     errEl.textContent = '';
     const formData = Object.fromEntries(new FormData(event.currentTarget).entries());
     const address = { name: formData.name, phone: formData.phone, line1: formData.line1, city: formData.city, state: formData.state, pincode: formData.pincode };
-    const paymentMethod = String(formData.paymentMethod || 'COD').toUpperCase();
     const totals = calcTotals();
+    const paymentMethod = totals.total <= 0 ? 'WALLET' : String(formData.paymentMethod || 'COD').toUpperCase();
 
-    if (paymentMethod === 'COD') {
+    if (paymentMethod === 'COD' || paymentMethod === 'WALLET') {
       const btn = $('#checkout-form button[type="submit"]');
       try { await finalizeOrderPlacement({ address, paymentMethod }, btn); }
-      catch (err) { errEl.textContent = err.message; btn.disabled = false; btn.textContent = 'Proceed to Payment →'; }
+      catch (err) { errEl.textContent = err.message; btn.disabled = false; refreshSummary(); }
       return;
     }
 
@@ -1454,7 +1500,7 @@ async function openPaymentGatewayModal({ address, paymentMethod, totals, onBack,
 }
 
 function showOrderSuccessModal(result) {
-  showOverlay(`<section class="modal" role="dialog" aria-modal="true"><div class="modal-head"><div class="modal-kicker">ORDER CONFIRMED</div><button class="close-button" aria-label="Close">×</button></div><div class="modal-body"><div class="success-box"><div class="success-mark">✓</div><h2>Order #${result.order.id} Confirmed!</h2><p>Paid via <strong>${escapeHTML(result.order.payment_method)}</strong> (${escapeHTML(result.order.payment_status || 'COD')}) · Total <strong>${money(result.order.total)}</strong>${result.order.payment_ref ? `<br/><small style="color:var(--muted)">Txn Ref: ${escapeHTML(result.order.payment_ref)}</small>` : ''}${result.coinsUsed ? `<br/><span style="color:#b45309;font-weight:700">🪙 ${result.coinsUsed} SuperCoins Redeemed (−${money(result.coinsDiscount)})</span>` : ''}<br />You earned <strong>+25 SuperCoins 🪙</strong>!${result.orderEmailSent ? '<br /><span style="color:var(--green);font-weight:700">📧 Confirmation email sent to your Gmail!</span>' : ''}</p><div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:16px"><button class="button button-lime" id="done-order">Continue Shopping →</button><button class="button button-blue" id="invoice-order-btn">🧾 Download / Print Invoice</button><button class="button button-outline" id="track-live-btn">📍 Track Live Map</button><button class="button button-outline" id="track-order-btn">My Orders</button></div></div></div></section>`, true);
+  showOverlay(`<section class="modal" role="dialog" aria-modal="true"><div class="modal-head"><div class="modal-kicker">ORDER CONFIRMED</div><button class="close-button" aria-label="Close">×</button></div><div class="modal-body"><div class="success-box"><div class="success-mark">✓</div><h2>Order #${result.order.id} Confirmed!</h2><p>Method: <strong>${escapeHTML(result.order.payment_method)}</strong> (${escapeHTML(result.order.payment_status || 'COD')}) · Order Total <strong>${money(result.order.total)}</strong>${result.walletUsed ? `<br/><span style="color:#15803d;font-weight:700">💳 ${money(result.walletUsed)} Paid from SHOPNEX Wallet</span>` : ''}${result.order.payment_ref ? `<br/><small style="color:var(--muted)">Txn Ref: ${escapeHTML(result.order.payment_ref)}</small>` : ''}${result.coinsUsed ? `<br/><span style="color:#b45309;font-weight:700">🪙 ${result.coinsUsed} SuperCoins Redeemed (−${money(result.coinsDiscount)})</span>` : ''}<br />You earned <strong>+25 SuperCoins 🪙</strong>!${result.orderEmailSent ? '<br /><span style="color:var(--green);font-weight:700">📧 Confirmation email sent to your Gmail!</span>' : ''}</p><div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:16px"><button class="button button-lime" id="done-order">Continue Shopping →</button><button class="button button-blue" id="invoice-order-btn">🧾 Download / Print Invoice</button><button class="button button-outline" id="track-live-btn">📍 Track Live Map</button><button class="button button-outline" id="track-order-btn">My Orders</button></div></div></div></section>`, true);
   $('#done-order').addEventListener('click', () => { closeOverlay(); loadProducts(); });
   $('#invoice-order-btn').addEventListener('click', () => openInvoiceModal(result.order.id));
   $('#track-live-btn').addEventListener('click', () => openLiveTracker(result.order.id));
@@ -1531,6 +1577,8 @@ async function openInvoiceModal(orderId) {
           ${o.discount - o.coinsDiscount > 0 ? `<div><span>Coupon Discount${o.couponCode ? ` (${escapeHTML(o.couponCode)})` : ''}</span><span style="color:var(--green)">−${money(o.discount - o.coinsDiscount)}</span></div>` : ''}
           ${o.coinsDiscount > 0 ? `<div><span>SuperCoins Redeemed (${o.coinsUsed} 🪙)</span><span style="color:#b45309">−${money(o.coinsDiscount)}</span></div>` : ''}
           <div><span>Shipping Charges</span><span>${o.shipping ? money(o.shipping) : 'FREE'}</span></div>
+          ${o.walletUsed > 0 ? `<div><span>SHOPNEX Wallet Applied 💳</span><span style="color:#15803d">−${money(o.walletUsed)}</span></div>` : ''}
+          ${o.refundAmount > 0 ? `<div><span>Refund Credited to Wallet</span><span style="color:#15803d">✓ ${money(o.refundAmount)}</span></div>` : ''}
           <div class="inv-grand"><strong>Grand Total (Incl. GST)</strong><strong>${money(o.total)}</strong></div>
         </div>
         <div class="inv-footer">
@@ -2208,6 +2256,7 @@ function orderRowsHTML(orders, user, forceCustomerView = false) {
         <div style="font-size:10.5px;color:var(--muted);margin-top:5px">Deliver to: ${escapeHTML([addr.name, addr.line1, addr.city, addr.pincode].filter(Boolean).join(', '))}</div>
         ${order.dp_location_label && order.status !== 'CANCELLED' ? `<div class="cust-live-loc-pill">📍 Current Location: <strong>${escapeHTML(order.dp_location_label)}</strong>${order.dp_eta_mins ? ` · ~${order.dp_eta_mins} mins ETA` : ''}</div>` : ''}
         ${order.delivery_otp_active && order.status !== 'DELIVERED' ? `<div class="cust-otp-alert" style="margin-top:7px"><div><strong>🔐 Delivery OTP Sent to Your Gmail!</strong><div style="font-size:10.5px;margin-top:2px;color:#14532d">Check your Gmail Inbox for your 6-digit handover OTP &amp; share it only when you receive your item.</div>${order.delivery_otp_preview ? `<div style="margin-top:4px;font-size:11.5px"><strong>App Backup OTP:</strong> <code style="font-size:13px;font-weight:800;letter-spacing:2px;color:#111">${escapeHTML(order.delivery_otp_preview)}</code></div>` : ''}</div></div>` : ''}
+        ${Number(order.refund_amount || 0) > 0 ? `<div class="cust-otp-alert" style="margin-top:7px"><div><strong>💸 ${money(order.refund_amount)} Refund Credited to Your SHOPNEX Wallet!</strong><div style="font-size:10.5px;margin-top:2px;color:#14532d">Processed on behalf of Admin (${escapeHTML(order.refunded_by || 'Admin')}) · Use this balance on any future order.</div></div></div>` : ''}
         ${order.return_status ? `<div class="cust-return-banner" style="margin-top:7px"><strong>🔁 ${escapeHTML(order.return_type || 'RETURN')}: ${escapeHTML(order.return_status.replace(/_/g, ' '))}</strong><div style="font-size:10.5px;margin-top:2px">${escapeHTML(order.return_reason || '')}${order.return_partner_name ? ` · Pickup Boy: <strong>${escapeHTML(order.return_partner_name)}</strong>` : ''}</div></div>` : ''}
         ${order.delivery_partner_name ? `<div style="font-size:10.5px;color:#2b3852;margin-top:4px;font-weight:700">🚚 Delivery Partner: ${escapeHTML(order.delivery_partner_name)}${order.delivery_partner_phone ? ` (<a href="tel:${escapeHTML(order.delivery_partner_phone)}" style="color:var(--blue);text-decoration:underline">${escapeHTML(order.delivery_partner_phone)}</a>)` : ''}</div>` : ''}
         ${order.external_ref ? `<div style="font-size:10.5px;color:var(--green);margin-top:4px;font-weight:700">🔗 External Ref: ${escapeHTML(order.external_ref)}${order.tracking_url ? ` · <a href="${escapeHTML(order.tracking_url)}" target="_blank" rel="noopener" style="text-decoration:underline">Track Package ↗</a>` : ''}</div>` : ''}
@@ -2228,17 +2277,17 @@ async function openDashboard(tab = 'overview') {
   const isDelivery = user.role === 'delivery';
   const staff = ['seller', 'manager', 'admin', 'delivery'].includes(user.role);
   const allowed = isDelivery
-    ? ['overview', 'orders', 'my-orders', 'support', 'account']
+    ? ['overview', 'orders', 'my-orders', 'wallet', 'support', 'account']
     : user.role === 'admin'
-      ? ['overview', 'products', 'orders', 'my-orders', 'support', 'people', 'account']
+      ? ['overview', 'products', 'orders', 'my-orders', 'wallet', 'support', 'people', 'account']
       : user.role === 'manager'
-        ? ['overview', 'products', 'orders', 'my-orders', 'support', 'account']
+        ? ['overview', 'products', 'orders', 'my-orders', 'wallet', 'support', 'account']
         : user.role === 'seller'
-          ? ['overview', 'products', 'orders', 'my-orders', 'support', 'account']
-          : ['orders', 'support', 'account'];
+          ? ['overview', 'products', 'orders', 'my-orders', 'wallet', 'support', 'account']
+          : ['orders', 'wallet', 'support', 'account'];
   if (!allowed.includes(tab)) tab = allowed[0];
 
-  showOverlay(`<section class="modal wide" role="dialog" aria-modal="true" aria-label="SHOPNEX workspace"><div class="modal-head"><div><div class="modal-kicker">${isDelivery ? 'DELIVERY PARTNER HUB' : staff ? 'SHOPNEX WORKSPACE' : 'MY ACCOUNT'}</div><h2>${staff ? `${roleNames[user.role]} Studio` : 'Orders, Support & Profile'}</h2></div><button class="close-button" aria-label="Close">×</button></div><div class="dashboard"><aside class="dash-sidebar"><div class="dash-user">${userAvatarHTML(user, 42)}<div style="min-width:0"><strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHTML(user.name)}</strong><small>${roleNames[user.role]}</small></div></div><nav class="dash-nav">${allowed.map(view => `<button data-dash-tab="${view}" class="${view === tab ? 'active' : ''}">${view === 'overview' ? '◈ Overview' : view === 'products' ? '▦ Products' : view === 'my-orders' ? '🛍️ My Purchases' : view === 'orders' ? (isDelivery ? '🚚 Deliveries' : (staff ? '📦 Store Orders' : '📦 Orders')) : view === 'support' ? '🎧 Support' : view === 'people' ? '♙ People' : '👤 Profile'}</button>`).join('')}</nav></aside><div class="dash-content" id="dash-content"><div class="dash-empty">Loading workspace...</div></div></div></section>`, true);
+  showOverlay(`<section class="modal wide" role="dialog" aria-modal="true" aria-label="SHOPNEX workspace"><div class="modal-head"><div><div class="modal-kicker">${isDelivery ? 'DELIVERY PARTNER HUB' : staff ? 'SHOPNEX WORKSPACE' : 'MY ACCOUNT'}</div><h2>${staff ? `${roleNames[user.role]} Studio` : 'Orders, Wallet, Support & Profile'}</h2></div><button class="close-button" aria-label="Close">×</button></div><div class="dashboard"><aside class="dash-sidebar"><div class="dash-user">${userAvatarHTML(user, 42)}<div style="min-width:0"><strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHTML(user.name)}</strong><small>${roleNames[user.role]}</small></div></div><nav class="dash-nav">${allowed.map(view => `<button data-dash-tab="${view}" class="${view === tab ? 'active' : ''}">${view === 'overview' ? '◈ Overview' : view === 'products' ? '▦ Products' : view === 'my-orders' ? '🛍️ My Purchases' : view === 'orders' ? (isDelivery ? '🚚 Deliveries' : (staff ? '📦 Store Orders' : '📦 Orders')) : view === 'wallet' ? '💳 My Wallet' : view === 'support' ? '🎧 Support' : view === 'people' ? '♙ People' : '👤 Profile'}</button>`).join('')}</nav></aside><div class="dash-content" id="dash-content"><div class="dash-empty">Loading workspace...</div></div></div></section>`, true);
   $$('[data-dash-tab]').forEach(button => button.addEventListener('click', () => openDashboard(button.dataset.dashTab)));
   const content = $('#dash-content');
 
@@ -2465,7 +2514,7 @@ async function openDashboard(tab = 'overview') {
           catch (error) { select.value = previous; showToast(error.message); }
         }));
         $$('[data-cancel-order]', mount).forEach(btn => btn.addEventListener('click', async () => {
-          try { const res = await api(`/api/orders/${btn.dataset.cancelOrder}/cancel`, { method: 'POST' }); if (typeof res.superCoins === 'number') syncCoins(res.superCoins); showToast('Order cancelled & stock restored.'); allOrders = (await api(ordersApiUrl)).orders || []; renderOrderMount(); loadProducts(); }
+          try { const res = await api(`/api/orders/${btn.dataset.cancelOrder}/cancel`, { method: 'POST' }); if (typeof res.superCoins === 'number') syncCoins(res.superCoins); if (typeof res.walletBalance === 'number') syncWallet(res.walletBalance); showToast('Order cancelled & stock/wallet restored.'); allOrders = (await api(ordersApiUrl)).orders || []; renderOrderMount(); loadProducts(); }
           catch (err) { showToast(err.message); }
         }));
       };
@@ -2502,6 +2551,40 @@ async function openDashboard(tab = 'overview') {
           } catch {}
         }, 4500);
       }
+    } else if (tab === 'wallet') {
+      const wData = await api('/api/wallet');
+      syncWallet(wData.walletBalance);
+      const txns = wData.transactions || [];
+      content.innerHTML = `
+        <div class="wallet-hero-card">
+          <div>
+            <small>AVAILABLE SHOPNEX WALLET BALANCE</small>
+            <strong>${money(wData.walletBalance)}</strong>
+            <div style="font-size:11.5px;opacity:0.9;margin-top:4px">Return refunds transferred on behalf of Admin credit here &amp; can be spent 100% on any order.</div>
+          </div>
+          <button type="button" class="button button-lime" id="wallet-shop-btn">🛍️ Use Balance at Checkout →</button>
+        </div>
+        <div class="dash-toolbar">
+          <div>
+            <h3>Wallet Passbook (${txns.length})</h3>
+            <p class="dash-subtitle" style="margin:3px 0 0">Every Admin refund &amp; order payment recorded in real time.</p>
+          </div>
+        </div>
+        ${txns.length ? `
+          <div class="dash-table-wrap"><table class="dash-table">
+            <thead><tr><th>Date</th><th>Type</th><th>Details / Order</th><th>Processed By</th><th>Amount</th><th>Balance</th></tr></thead>
+            <tbody>${txns.map(tx => `
+              <tr>
+                <td style="font-size:10.5px">${formatDate(tx.created_at)}</td>
+                <td><span class="status-pill" style="${tx.type === 'CREDIT' ? 'background:#dcfce7;color:#166534' : 'background:#fee2e2;color:#991b1b'}">${tx.type === 'CREDIT' ? '↓ CREDIT' : '↑ DEBIT'}</span></td>
+                <td style="font-size:11.5px">${escapeHTML(tx.reason)}${tx.order_id ? ` <small style="color:var(--muted)">(#${tx.order_id})</small>` : ''}</td>
+                <td style="font-size:10.5px;color:var(--muted)">${escapeHTML(tx.created_by || 'System')}</td>
+                <td class="${tx.type === 'CREDIT' ? 'wallet-txn-credit' : 'wallet-txn-debit'}">${tx.type === 'CREDIT' ? '+' : '−'}${money(tx.amount)}</td>
+                <td><strong>${money(tx.balance_after)}</strong></td>
+              </tr>`).join('')}</tbody>
+          </table></div>` : '<div class="dash-empty">No wallet transactions yet. When Admin refunds a returned product to your wallet, it will appear here!</div>'}
+      `;
+      $('#wallet-shop-btn', content)?.addEventListener('click', () => { closeOverlay(); $('#deals')?.scrollIntoView({ behavior: 'smooth' }); });
     } else if (tab === 'support') {
       const isMgr = ['manager', 'admin'].includes(user.role);
       const tktRes = await api('/api/support/tickets');
@@ -2945,6 +3028,7 @@ function bindStaticEvents() {
   $('#footer-login')?.addEventListener('click', () => openAuth('login'));
   $('#orders-shortcut')?.addEventListener('click', () => state.user ? openDashboard(myOrdersTab()) : openAuth('login'));
   $('#header-pincode-btn')?.addEventListener('click', openPincodeModal);
+  $('#wallet-chip')?.addEventListener('click', () => state.user ? openDashboard('wallet') : openAuth('login'));
   $('#supercoin-chip')?.addEventListener('click', () => showToast(`🪙 You have ${state.superCoins} SuperCoins! Post reviews or place orders to earn more.`));
   $('#wishlist-button').addEventListener('click', openWishlist);
   $('#cart-button').addEventListener('click', openCart);

@@ -252,6 +252,18 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_tracking_events_order ON order_tracking_events(order_id, id DESC);
   CREATE INDEX IF NOT EXISTS idx_support_tickets_user ON support_tickets(user_id, updated_at DESC);
   CREATE INDEX IF NOT EXISTS idx_support_msgs_ticket ON support_messages(ticket_id, id ASC);
+  CREATE TABLE IF NOT EXISTS wallet_transactions (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    order_id INTEGER REFERENCES orders(id) ON DELETE SET NULL,
+    type TEXT NOT NULL CHECK(type IN ('CREDIT','DEBIT')),
+    amount REAL NOT NULL CHECK(amount > 0),
+    balance_after REAL NOT NULL,
+    reason TEXT NOT NULL,
+    created_by TEXT NOT NULL DEFAULT 'System',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS idx_wallet_txns_user ON wallet_transactions(user_id, id DESC);
 `);
 
 function addColumnIfMissing(table, column, definition) {
@@ -264,6 +276,7 @@ addColumnIfMissing('users', 'phone', "TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('users', 'avatar', "TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('users', 'address_json', "TEXT NOT NULL DEFAULT '{}'");
 addColumnIfMissing('users', 'super_coins', 'INTEGER NOT NULL DEFAULT 120');
+addColumnIfMissing('users', 'wallet_balance', 'REAL NOT NULL DEFAULT 0');
 addColumnIfMissing('products', 'brand', "TEXT NOT NULL DEFAULT 'SHOPNEX'");
 addColumnIfMissing('products', 'model3d', "TEXT NOT NULL DEFAULT 'box'");
 addColumnIfMissing('products', 'colors_json', "TEXT NOT NULL DEFAULT '[]'");
@@ -302,6 +315,10 @@ addColumnIfMissing('orders', 'coins_used', 'INTEGER NOT NULL DEFAULT 0');
 addColumnIfMissing('orders', 'coins_discount', 'REAL NOT NULL DEFAULT 0');
 addColumnIfMissing('orders', 'payment_ref', "TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('orders', 'payment_status', "TEXT NOT NULL DEFAULT 'PENDING'");
+addColumnIfMissing('orders', 'wallet_used', 'REAL NOT NULL DEFAULT 0');
+addColumnIfMissing('orders', 'refund_amount', 'REAL NOT NULL DEFAULT 0');
+addColumnIfMissing('orders', 'refunded_at', "TEXT NOT NULL DEFAULT ''");
+addColumnIfMissing('orders', 'refunded_by', "TEXT NOT NULL DEFAULT ''");
 
 // Upgrade users table CHECK constraint if an existing DB lacks 'delivery' role
 const usersSchemaSql = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get()?.sql || '';
@@ -675,7 +692,30 @@ function getSmtpConfig() {
   return { provider, user, pass, apiKey, fromName, allowPreview, configured };
 }
 
-function buildOtpMailContent(cleanFrom, cleanName, code, { purpose = 'login', orderId = '', itemSummary = '', deliveredBy = '', orderTotal = '', returnType = '', returnReason = '', statusNote = '' } = {}) {
+function buildOtpMailContent(cleanFrom, cleanName, code, { purpose = 'login', orderId = '', itemSummary = '', deliveredBy = '', orderTotal = '', returnType = '', returnReason = '', statusNote = '', refundAmount = '', walletBalance = '' } = {}) {
+  if (purpose === 'wallet_refund') {
+    const cleanItems = String(itemSummary || '').replace(/[<>&\r\n]/g, '').slice(0, 100);
+    const subject = `${cleanFrom}: Rs ${refundAmount} refund credited to your Wallet (#${orderId})`;
+    const textPart = [
+      `Hi ${cleanName},`,
+      '',
+      `Rs ${refundAmount} has been credited to your ${cleanFrom} Wallet for returned order (#${orderId})${cleanItems ? ` (${cleanItems})` : ''}, approved by Admin.`,
+      `Available Wallet Balance: Rs ${walletBalance}`,
+      'You can use this balance on your next order.',
+      '',
+      `Thank you,`,
+      `${cleanFrom}`,
+    ].join('\r\n');
+    const htmlPart = [
+      `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6;color:#222222;max-width:480px">`,
+      `<p>Hi ${cleanName},</p>`,
+      `<p><strong>Rs ${refundAmount}</strong> has been transferred to your <strong>${cleanFrom} Wallet</strong> for order (<strong>#${orderId}</strong>)${cleanItems ? ` (${cleanItems})` : ''}, processed on behalf of Admin.</p>`,
+      `<p>Available Wallet Balance: <strong>Rs ${walletBalance}</strong></p>`,
+      `<p>Thank you for shopping with ${cleanFrom},<br/>${cleanFrom}</p>`,
+      `</div>`,
+    ].join('');
+    return { subject, textPart, htmlPart };
+  }
   if (purpose === 'order_placed') {
     const cleanItems = String(itemSummary || '').replace(/[<>&\r\n]/g, '').slice(0, 120);
     const subject = `${cleanFrom}: Order confirmed (#${orderId})`;
@@ -788,14 +828,14 @@ function buildOtpMailContent(cleanFrom, cleanName, code, { purpose = 'login', or
   return { subject, textPart, htmlPart };
 }
 
-async function sendOtpEmail({ to, code = '', recipientName = 'Customer', purpose = 'login', orderId = '', itemSummary = '', deliveredBy = '', orderTotal = '', returnType = '', returnReason = '', statusNote = '' }) {
+async function sendOtpEmail({ to, code = '', recipientName = 'Customer', purpose = 'login', orderId = '', itemSummary = '', deliveredBy = '', orderTotal = '', returnType = '', returnReason = '', statusNote = '', refundAmount = '', walletBalance = '' }) {
   const cfg = getSmtpConfig();
   if (!cfg.configured) {
     throw new Error('Email OTP delivery is not configured yet.');
   }
   const cleanFrom = cfg.fromName.replace(/[\r\n<>"]/g, '');
   const cleanName = recipientName.replace(/[<>&\r\n]/g, '');
-  const { subject, textPart, htmlPart } = buildOtpMailContent(cleanFrom, cleanName, code, { purpose, orderId, itemSummary, deliveredBy, orderTotal, returnType, returnReason, statusNote });
+  const { subject, textPart, htmlPart } = buildOtpMailContent(cleanFrom, cleanName, code, { purpose, orderId, itemSummary, deliveredBy, orderTotal, returnType, returnReason, statusNote, refundAmount, walletBalance });
 
   if (cfg.provider === 'apps_script') {
     const res = await fetch(cfg.apiKey, {
@@ -950,14 +990,32 @@ const publicUser = (user) => ({
   avatar: user.avatar || '',
   address: safeParseObj(user.address_json),
   superCoins: Number(user.super_coins ?? 120),
+  walletBalance: Number(Number(user.wallet_balance ?? 0).toFixed(2)),
   is_active: Boolean(user.is_active ?? 1),
 });
 const getAuth = (req) => {
   const token = req.headers.authorization?.match(/^Bearer (.+)$/i)?.[1];
   if (!token) return null;
-  return db.prepare(`SELECT u.id,u.name,u.email,u.role,u.phone,u.avatar,u.address_json,u.super_coins,u.is_active FROM sessions s JOIN users u ON u.id=s.user_id
+  return db.prepare(`SELECT u.id,u.name,u.email,u.role,u.phone,u.avatar,u.address_json,u.super_coins,u.wallet_balance,u.is_active FROM sessions s JOIN users u ON u.id=s.user_id
     WHERE s.token_hash=? AND s.expires_at>? AND u.is_active=1`).get(digest(token), Date.now()) || null;
 };
+function creditOrDebitUserWallet({ userId, orderId = null, type, amount, reason, createdBy = 'System' }) {
+  const amt = Number(Number(amount).toFixed(2));
+  if (!Number.isFinite(amt) || amt <= 0) throw new Error('Wallet amount must be positive.');
+  const curRow = db.prepare('SELECT wallet_balance FROM users WHERE id=?').get(userId);
+  if (!curRow) throw new Error('User not found.');
+  const current = Number(curRow.wallet_balance || 0);
+  if (type === 'DEBIT' && amt > current + 0.001) {
+    throw Object.assign(new Error('Insufficient wallet balance.'), { status: 409 });
+  }
+  const next = type === 'CREDIT'
+    ? Number((current + amt).toFixed(2))
+    : Number(Math.max(0, current - amt).toFixed(2));
+  db.prepare('UPDATE users SET wallet_balance=? WHERE id=?').run(next, userId);
+  db.prepare('INSERT INTO wallet_transactions(user_id,order_id,type,amount,balance_after,reason,created_by,created_at) VALUES(?,?,?,?,?,?,?,?)')
+    .run(userId, orderId, type, amt, next, reason, createdBy, new Date().toISOString());
+  return next;
+}
 function validAvatarValue(value) {
   if (!value) return true;
   if (typeof value !== 'string' || value.length > 450000) return false;
@@ -1496,12 +1554,12 @@ async function api(req, res, url) {
     }
     otpStore.delete(email);
 
-    let account = db.prepare('SELECT id,name,email,role,phone,avatar,address_json,super_coins,is_active FROM users WHERE email=?').get(email);
+    let account = db.prepare('SELECT id,name,email,role,phone,avatar,address_json,super_coins,wallet_balance,is_active FROM users WHERE email=?').get(email);
     if (!account) {
       const derivedName = customName || email.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase()).slice(0, 60) || 'Customer';
       const randomPass = randomBytes(24).toString('hex');
       const result = db.prepare("INSERT INTO users(name,email,password_hash,role,is_active) VALUES(?,?,?,'customer',1)").run(derivedName, email, passwordHash(randomPass));
-      account = db.prepare('SELECT id,name,email,role,phone,avatar,address_json,super_coins,is_active FROM users WHERE id=?').get(result.lastInsertRowid);
+      account = db.prepare('SELECT id,name,email,role,phone,avatar,address_json,super_coins,wallet_balance,is_active FROM users WHERE id=?').get(result.lastInsertRowid);
     }
     if (!account || !account.is_active) return fail(res, 403, 'Account not available.');
     const token = createSessionForUser(account.id);
@@ -1516,7 +1574,7 @@ async function api(req, res, url) {
     try {
       const result = db.prepare("INSERT INTO users(name,email,password_hash,role,is_active) VALUES(?,?,?,'customer',1)").run(name, email, passwordHash(password));
       const token = createSessionForUser(result.lastInsertRowid);
-      return sendJson(res, 201, { token, user: publicUser(db.prepare('SELECT id,name,email,role,phone,avatar,address_json,super_coins,is_active FROM users WHERE id=?').get(result.lastInsertRowid)) });
+      return sendJson(res, 201, { token, user: publicUser(db.prepare('SELECT id,name,email,role,phone,avatar,address_json,super_coins,wallet_balance,is_active FROM users WHERE id=?').get(result.lastInsertRowid)) });
     } catch (err) { if (String(err.message).includes('UNIQUE')) return fail(res, 409, 'An account with this email already exists.'); throw err; }
   }
   if (path === '/api/auth/me' && method === 'GET') {
@@ -1547,7 +1605,7 @@ async function api(req, res, url) {
     }
     db.prepare('UPDATE users SET name=?, email=?, phone=?, avatar=?, address_json=? WHERE id=?')
       .run(name, email, phone, rawAvatar, JSON.stringify(cleanAddr), user.id);
-    const updated = db.prepare('SELECT id,name,email,role,phone,avatar,address_json,super_coins,is_active FROM users WHERE id=?').get(user.id);
+    const updated = db.prepare('SELECT id,name,email,role,phone,avatar,address_json,super_coins,wallet_balance,is_active FROM users WHERE id=?').get(user.id);
     return sendJson(res, 200, { ok: true, user: publicUser(updated) });
   }
   if (path === '/api/auth/logout' && method === 'POST') {
@@ -1557,6 +1615,16 @@ async function api(req, res, url) {
   }
 
   const user = getAuth(req);
+
+  if (path === '/api/wallet' && method === 'GET') {
+    if (!user) return fail(res, 401, 'Sign in to view your SHOPNEX Wallet.');
+    const balRow = db.prepare('SELECT wallet_balance FROM users WHERE id=?').get(user.id);
+    const transactions = db.prepare('SELECT id,order_id,type,amount,balance_after,reason,created_by,created_at FROM wallet_transactions WHERE user_id=? ORDER BY id DESC LIMIT 60').all(user.id);
+    return sendJson(res, 200, {
+      walletBalance: Number(Number(balRow?.wallet_balance ?? 0).toFixed(2)),
+      transactions: transactions.map(t => ({ ...t, amount: Number(t.amount), balance_after: Number(t.balance_after) })),
+    });
+  }
 
   // Customer Support Messaging APIs (Customers <-> Admin & Manager)
   if (path === '/api/support/tickets' && method === 'GET') {
@@ -1840,8 +1908,102 @@ async function api(req, res, url) {
     }
 
     if (path === '/api/admin/users' && method === 'GET') {
-      const users = db.prepare('SELECT id,name,email,role,phone,is_active,created_at FROM users ORDER BY created_at DESC LIMIT 500').all();
-      return sendJson(res, 200, { users: users.map(u => ({ ...u, is_active: Boolean(u.is_active) })) });
+      const users = db.prepare('SELECT id,name,email,role,phone,wallet_balance,is_active,created_at FROM users ORDER BY created_at DESC LIMIT 500').all();
+      return sendJson(res, 200, { users: users.map(u => ({ ...u, wallet_balance: Number(u.wallet_balance || 0), is_active: Boolean(u.is_active) })) });
+    }
+
+    const adminUserWallet = path.match(/^\/api\/admin\/users\/(\d+)\/wallet$/);
+    if (adminUserWallet && method === 'POST') {
+      const targetId = Number(adminUserWallet[1]);
+      const target = db.prepare('SELECT id,name,email,wallet_balance FROM users WHERE id=?').get(targetId);
+      if (!target) return fail(res, 404, 'User not found.');
+      const body = await readBody(req);
+      const amount = Number(Number(body.amount).toFixed(2));
+      const type = String(body.type || 'CREDIT').toUpperCase() === 'DEBIT' ? 'DEBIT' : 'CREDIT';
+      const reason = text(body.reason, 200) || (type === 'CREDIT' ? `Wallet credit by Admin (${user.name})` : `Wallet adjustment by Admin (${user.name})`);
+      if (!Number.isFinite(amount) || amount <= 0 || amount > 500000) return fail(res, 400, 'Enter a valid amount between ₹1 and ₹5,00,000.');
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const nextBalance = creditOrDebitUserWallet({ userId: targetId, orderId: null, type, amount, reason, createdBy: `Admin (${user.name})` });
+        db.exec('COMMIT');
+        return sendJson(res, 200, { ok: true, walletBalance: nextBalance });
+      } catch (err) {
+        try { db.exec('ROLLBACK'); } catch {}
+        return fail(res, err.status || 400, err.message);
+      }
+    }
+
+    const adminOrderRefund = path.match(/^\/api\/admin\/orders\/(\d+)\/refund-wallet$/);
+    if (adminOrderRefund && method === 'POST') {
+      const orderId = Number(adminOrderRefund[1]);
+      const order = db.prepare('SELECT id,user_id,status,total,refund_amount,return_status,return_type FROM orders WHERE id=?').get(orderId);
+      if (!order) return fail(res, 404, 'Order not found.');
+      if (order.status === 'CANCELLED') return fail(res, 409, 'Cancelled orders cannot receive a return wallet refund.');
+      if (Number(order.refund_amount || 0) > 0) return fail(res, 409, `₹${order.refund_amount} has already been refunded to Customer Wallet for Order #${orderId}.`);
+      const body = await readBody(req);
+      const maxRefund = Number(Number(order.total).toFixed(2));
+      const reqAmount = body.amount !== undefined && body.amount !== '' ? Number(Number(body.amount).toFixed(2)) : maxRefund;
+      if (!Number.isFinite(reqAmount) || reqAmount <= 0 || reqAmount > maxRefund) {
+        return fail(res, 400, `Refund amount must be between ₹1 and ₹${maxRefund}.`);
+      }
+      const note = text(body.note, 200) || `Return Refund for Order #${orderId} transferred on behalf of Admin (${user.name})`;
+      const nowIso = new Date().toISOString();
+      let newBalance = 0;
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        newBalance = creditOrDebitUserWallet({
+          userId: order.user_id,
+          orderId,
+          type: 'CREDIT',
+          amount: reqAmount,
+          reason: note,
+          createdBy: `Admin (${user.name})`,
+        });
+        const nextReturnStatus = order.return_status ? 'COMPLETED' : 'RETURN_REFUNDED';
+        if (order.return_status && order.return_status !== 'COMPLETED' && order.return_type !== 'REPLACEMENT') {
+          const lines = db.prepare('SELECT product_id,quantity FROM order_items WHERE order_id=?').all(orderId);
+          const restoreStock = db.prepare('UPDATE products SET stock=stock+? WHERE id=?');
+          for (const line of lines) restoreStock.run(line.quantity, line.product_id);
+        }
+        db.prepare('UPDATE orders SET refund_amount=?, refunded_at=?, refunded_by=?, return_status=CASE WHEN return_status!=\'\' THEN \'COMPLETED\' ELSE return_status END WHERE id=?')
+          .run(reqAmount, nowIso, user.name, orderId);
+        recordTrackingEvent({
+          orderId,
+          status: nextReturnStatus,
+          label: `💸 ₹${reqAmount} Transferred to Customer SHOPNEX Wallet by Admin`,
+          note,
+          updatedBy: user.name,
+        });
+        db.exec('COMMIT');
+      } catch (err) {
+        try { db.exec('ROLLBACK'); } catch {}
+        return fail(res, err.status || 500, err.message);
+      }
+
+      let emailSent = false;
+      const smtp = getSmtpConfig();
+      if (smtp.configured) {
+        try {
+          const cust = db.prepare('SELECT name,email FROM users WHERE id=?').get(order.user_id);
+          const items = db.prepare('SELECT title,quantity FROM order_items WHERE order_id=?').all(orderId);
+          const itemSummary = items.map(i => `${i.title} x${i.quantity}`).join(', ');
+          if (cust?.email) {
+            await sendOtpEmail({
+              to: cust.email,
+              recipientName: cust.name || 'Customer',
+              purpose: 'wallet_refund',
+              orderId,
+              itemSummary,
+              refundAmount: reqAmount,
+              walletBalance: newBalance,
+            });
+            emailSent = true;
+          }
+        } catch (err) {
+          console.error('Wallet refund mail warning:', err.message);
+        }
+      }
+      return sendJson(res, 200, { ok: true, orderId, refundAmount: reqAmount, walletBalance: newBalance, refundedBy: user.name, refundedAt: nowIso, emailSent });
     }
 
     if (path === '/api/admin/users' && method === 'POST') {
@@ -1930,20 +2092,11 @@ async function api(req, res, url) {
     const address = body.address || {};
     const cleanAddress = { name: text(address.name, 100), phone: text(address.phone, 30), line1: text(address.line1, 180), city: text(address.city, 80), state: text(address.state, 80), pincode: text(address.pincode, 12) };
     if (Object.values(cleanAddress).some(v => !v)) return fail(res, 400, 'Complete every delivery address field.');
-    const paymentMethod = ['UPI', 'CARD', 'NETBANKING', 'COD'].includes(String(body.paymentMethod || 'COD').toUpperCase())
+    const requestedMethod = ['UPI', 'CARD', 'NETBANKING', 'COD', 'WALLET'].includes(String(body.paymentMethod || 'COD').toUpperCase())
       ? String(body.paymentMethod || 'COD').toUpperCase() : 'COD';
     const paymentRef = text(body.paymentRef, 80);
-    if (paymentMethod !== 'COD') {
-      if (!/^[A-Za-z0-9._-]{6,60}$/.test(paymentRef)) {
-        return fail(res, 400, `Complete ${paymentMethod} verification first (enter a valid 6–60 character alphanumeric UTR / Reference).`);
-      }
-      const dupRef = db.prepare("SELECT id FROM orders WHERE LOWER(payment_ref)=LOWER(?) AND status!='CANCELLED' AND payment_ref!='' LIMIT 1").get(paymentRef);
-      if (dupRef) {
-        return fail(res, 409, 'This UTR / Transaction Reference has already been used on another order.');
-      }
-    }
-    const paymentStatus = paymentMethod === 'COD' ? 'COD' : 'PENDING_VERIFICATION';
     const wantCoins = body.redeemCoins === true || Number(body.redeemCoins) > 0;
+    const wantWallet = body.useWallet === true || Number(body.useWallet) > 0 || requestedMethod === 'WALLET';
     if (!Array.isArray(body.items) || !body.items.length || body.items.length > 50) return fail(res, 400, 'Your cart is empty or too large.');
     const quantities = new Map();
     for (const item of body.items) {
@@ -1963,24 +2116,66 @@ async function api(req, res, url) {
       const subtotal = lines.reduce((sum, item) => sum + Number(item.price) * item.quantity, 0);
       const coupon = evaluateCoupon(body.couponCode, subtotal);
       const discountedSubtotal = Math.max(0, subtotal - coupon.discount);
-      const walletBal = Number(db.prepare('SELECT super_coins FROM users WHERE id=?').get(user.id)?.super_coins ?? 0);
-      const maxRedeem = Math.min(walletBal, Math.floor(discountedSubtotal * 0.5));
+      const userBalRow = db.prepare('SELECT super_coins, wallet_balance FROM users WHERE id=?').get(user.id);
+      const coinBal = Number(userBalRow?.super_coins ?? 0);
+      const cashWalletBal = Number(userBalRow?.wallet_balance ?? 0);
+      const maxRedeem = Math.min(coinBal, Math.floor(discountedSubtotal * 0.5));
       const reqCoins = typeof body.redeemCoins === 'number' ? Math.floor(body.redeemCoins) : maxRedeem;
       const coinsUsed = wantCoins ? Math.max(0, Math.min(maxRedeem, reqCoins)) : 0;
       const coinsDiscount = coinsUsed; // 1 SuperCoin = Rs 1
       const afterCoins = Math.max(0, discountedSubtotal - coinsDiscount);
       const shipping = computeOrderShipping(lines, discountedSubtotal);
-      const total = afterCoins + shipping;
+      const total = Number((afterCoins + shipping).toFixed(2));
+
+      const reqWalletAmt = typeof body.useWallet === 'number' ? Number(body.useWallet) : cashWalletBal;
+      const walletUsed = wantWallet ? Number(Math.max(0, Math.min(cashWalletBal, total, reqWalletAmt)).toFixed(2)) : 0;
+      const payableAfterWallet = Number(Math.max(0, total - walletUsed).toFixed(2));
+
+      let paymentMethod = requestedMethod;
+      let finalPaymentRef = paymentRef;
+      let paymentStatus = 'COD';
+      if (payableAfterWallet <= 0 && walletUsed > 0) {
+        paymentMethod = 'WALLET';
+        finalPaymentRef = '';
+        paymentStatus = 'PAID';
+      } else {
+        if (paymentMethod === 'WALLET') {
+          throw Object.assign(new Error(`Insufficient Wallet balance (₹${cashWalletBal}). Choose UPI, Card or COD for the remaining ₹${payableAfterWallet}.`), { status: 400 });
+        }
+        if (paymentMethod !== 'COD') {
+          if (!/^[A-Za-z0-9._-]{6,60}$/.test(finalPaymentRef)) {
+            throw Object.assign(new Error(`Complete ${paymentMethod} verification first (enter a valid 6–60 character alphanumeric UTR / Reference).`), { status: 400 });
+          }
+          const dupRef = db.prepare("SELECT id FROM orders WHERE LOWER(payment_ref)=LOWER(?) AND status!='CANCELLED' AND payment_ref!='' LIMIT 1").get(finalPaymentRef);
+          if (dupRef) {
+            throw Object.assign(new Error('This UTR / Transaction Reference has already been used on another order.'), { status: 409 });
+          }
+          paymentStatus = 'PENDING_VERIFICATION';
+        }
+      }
+
       const c = coordsForPincode(cleanAddress.pincode);
       const nowIso = new Date().toISOString();
-      const order = db.prepare(`INSERT INTO orders(user_id,status,subtotal,shipping,total,discount,coupon_code,coins_used,coins_discount,payment_method,payment_ref,payment_status,address_json,dp_lat,dp_lng,dp_location_label,dp_eta_mins,dp_updated_at,dest_lat,dest_lng)
-        VALUES(?,'CONFIRMED',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(user.id, subtotal, shipping, total, coupon.discount + coinsDiscount, coupon.code, coinsUsed, coinsDiscount, paymentMethod, paymentRef, paymentStatus, JSON.stringify(cleanAddress), c.hubLat, c.hubLng, c.hubLabel, 45, nowIso, c.destLat, c.destLng);
+      const order = db.prepare(`INSERT INTO orders(user_id,status,subtotal,shipping,total,discount,coupon_code,coins_used,coins_discount,wallet_used,payment_method,payment_ref,payment_status,address_json,dp_lat,dp_lng,dp_location_label,dp_eta_mins,dp_updated_at,dest_lat,dest_lng)
+        VALUES(?,'CONFIRMED',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(user.id, subtotal, shipping, total, coupon.discount + coinsDiscount, coupon.code, coinsUsed, coinsDiscount, walletUsed, paymentMethod, finalPaymentRef, paymentStatus, JSON.stringify(cleanAddress), c.hubLat, c.hubLng, c.hubLabel, 45, nowIso, c.destLat, c.destLng);
+      const orderId = Number(order.lastInsertRowid);
       const insertItem = db.prepare('INSERT INTO order_items(order_id,product_id,title,image,price,quantity) VALUES(?,?,?,?,?,?)');
       const updateStock = db.prepare('UPDATE products SET stock=stock-? WHERE id=?');
-      for (const item of lines) { insertItem.run(order.lastInsertRowid, item.id, item.title, item.image, item.price, item.quantity); updateStock.run(item.quantity, item.id); }
+      for (const item of lines) { insertItem.run(orderId, item.id, item.title, item.image, item.price, item.quantity); updateStock.run(item.quantity, item.id); }
       db.prepare('UPDATE users SET super_coins=MAX(0, super_coins - ? + 25) WHERE id=?').run(coinsUsed, user.id);
+      let updatedWalletBalance = cashWalletBal;
+      if (walletUsed > 0) {
+        updatedWalletBalance = creditOrDebitUserWallet({
+          userId: user.id,
+          orderId,
+          type: 'DEBIT',
+          amount: walletUsed,
+          reason: `Paid towards Order #${orderId} via SHOPNEX Wallet`,
+          createdBy: 'Customer Checkout',
+        });
+      }
       const updatedCoins = Number(db.prepare('SELECT super_coins FROM users WHERE id=?').get(user.id)?.super_coins ?? 0);
-      recordTrackingEvent({ orderId: order.lastInsertRowid, status: 'CONFIRMED', label: `Order Confirmed · ${c.hubLabel}`, lat: c.hubLat, lng: c.hubLng, etaMins: 45, updatedBy: 'System' });
+      recordTrackingEvent({ orderId, status: 'CONFIRMED', label: `Order Confirmed · ${c.hubLabel}`, lat: c.hubLat, lng: c.hubLng, etaMins: 45, updatedBy: 'System' });
       db.exec('COMMIT');
 
       let orderEmailSent = false;
@@ -1992,7 +2187,7 @@ async function api(req, res, url) {
             to: user.email,
             recipientName: cleanAddress.name || user.name || 'Customer',
             purpose: 'order_placed',
-            orderId: order.lastInsertRowid,
+            orderId,
             itemSummary,
             orderTotal: Math.round(total),
           });
@@ -2002,8 +2197,10 @@ async function api(req, res, url) {
         }
       }
       return sendJson(res, 201, {
-        order: db.prepare('SELECT id,status,subtotal,discount,coupon_code,coins_used,coins_discount,shipping,total,payment_method,payment_ref,payment_status,created_at FROM orders WHERE id=?').get(order.lastInsertRowid),
+        order: db.prepare('SELECT id,status,subtotal,discount,coupon_code,coins_used,coins_discount,wallet_used,shipping,total,payment_method,payment_ref,payment_status,created_at FROM orders WHERE id=?').get(orderId),
         superCoins: updatedCoins,
+        walletBalance: updatedWalletBalance,
+        walletUsed,
         coinsUsed,
         coinsDiscount,
         orderEmailSent,
@@ -2403,6 +2600,8 @@ async function api(req, res, url) {
         couponCode: isSellerView ? '' : (order.coupon_code || ''),
         coinsUsed: isSellerView ? 0 : Number(order.coins_used || 0),
         coinsDiscount: isSellerView ? 0 : Number(order.coins_discount || 0),
+        walletUsed: isSellerView ? 0 : Number(order.wallet_used || 0),
+        refundAmount: isSellerView ? 0 : Number(order.refund_amount || 0),
         total: isSellerView ? sellerSubtotal : Number(order.total),
         paymentMethod: order.payment_method || 'COD',
         paymentRef: order.payment_ref || '',
@@ -2527,7 +2726,7 @@ async function api(req, res, url) {
       }
       const evLabel = nextReturnStatus === 'PICKED_UP'
         ? `Reverse Pickup Collected by ${user.name}`
-        : `${order.return_type === 'REPLACEMENT' ? 'Replacement Handed Over & Completed' : 'Return Completed & Refund Processed'}`;
+        : `${order.return_type === 'REPLACEMENT' ? 'Replacement Handed Over & Completed' : 'Return Collected by Partner — Pending Admin Wallet Refund'}`;
       recordTrackingEvent({ orderId: id, status: nextReturnStatus, label: evLabel, lat: order.dest_lat, lng: order.dest_lng, note, updatedBy: user.name });
       db.exec('COMMIT');
 
@@ -2554,7 +2753,7 @@ async function api(req, res, url) {
   if (cancelOrderMatch && method === 'POST') {
     if (!user) return fail(res, 401, 'Sign in to cancel an order.');
     const id = Number(cancelOrderMatch[1]);
-    const order = db.prepare('SELECT id,user_id,status,coins_used FROM orders WHERE id=?').get(id);
+    const order = db.prepare('SELECT id,user_id,status,coins_used,wallet_used FROM orders WHERE id=?').get(id);
     if (!order) return fail(res, 404, 'Order not found.');
     if (order.user_id !== user.id && !['manager', 'admin'].includes(user.role)) return fail(res, 403, 'You can only cancel your own orders.');
     if (!['CONFIRMED', 'PACKED'].includes(order.status)) return fail(res, 409, `Order in ${order.status} state can no longer be cancelled.`);
@@ -2565,10 +2764,13 @@ async function api(req, res, url) {
       for (const line of lines) restoreStock.run(line.quantity, line.product_id);
       db.prepare("UPDATE orders SET status='CANCELLED' WHERE id=?").run(id);
       db.prepare('UPDATE users SET super_coins=MAX(0, super_coins - 25 + COALESCE(?, 0)) WHERE id=?').run(Number(order.coins_used || 0), order.user_id);
-      recordTrackingEvent({ orderId: id, status: 'CANCELLED', label: 'Order Cancelled & SuperCoins Adjusted', updatedBy: user.name });
+      if (Number(order.wallet_used || 0) > 0) {
+        creditOrDebitUserWallet({ userId: order.user_id, orderId: id, type: 'CREDIT', amount: Number(order.wallet_used), reason: `Cancelled Order #${id} — Wallet refund`, createdBy: user.name });
+      }
+      recordTrackingEvent({ orderId: id, status: 'CANCELLED', label: 'Order Cancelled · Stock & Wallet Adjusted', updatedBy: user.name });
       db.exec('COMMIT');
-      const nextCoins = Number(db.prepare('SELECT super_coins FROM users WHERE id=?').get(user.id)?.super_coins ?? 0);
-      return sendJson(res, 200, { ok: true, superCoins: nextCoins });
+      const uRow = db.prepare('SELECT super_coins, wallet_balance FROM users WHERE id=?').get(user.id);
+      return sendJson(res, 200, { ok: true, superCoins: Number(uRow?.super_coins ?? 0), walletBalance: Number(uRow?.wallet_balance ?? 0) });
     } catch (error) { db.exec('ROLLBACK'); throw error; }
   }
   const paymentVerifyMatch = path.match(/^\/api\/orders\/(\d+)\/payment-status$/);
@@ -2610,7 +2812,7 @@ async function api(req, res, url) {
     const body = await readBody(req); const status = text(body.status, 30).toUpperCase();
     if (!['CONFIRMED', 'PACKED', 'SHIPPED', 'DELIVERED', 'CANCELLED'].includes(status)) return fail(res, 400, 'Unsupported order status.');
     const id = Number(statusMatch[1]);
-    const order = db.prepare('SELECT id,user_id,status,coins_used FROM orders WHERE id=?').get(id);
+    const order = db.prepare('SELECT id,user_id,status,coins_used,wallet_used FROM orders WHERE id=?').get(id);
     if (!order) return fail(res, 404, 'Order not found.');
     const transitions = { CONFIRMED: ['PACKED', 'CANCELLED'], PACKED: ['SHIPPED', 'CANCELLED'], SHIPPED: ['DELIVERED'], DELIVERED: [], CANCELLED: [] };
     if (!transitions[order.status]?.includes(status)) return fail(res, 409, `An order cannot move from ${order.status} to ${status}.`);
@@ -2621,6 +2823,9 @@ async function api(req, res, url) {
         const restoreStock = db.prepare('UPDATE products SET stock=stock+? WHERE id=?');
         for (const line of lines) restoreStock.run(line.quantity, line.product_id);
         db.prepare('UPDATE users SET super_coins=MAX(0, super_coins - 25 + COALESCE(?, 0)) WHERE id=?').run(Number(order.coins_used || 0), order.user_id);
+        if (Number(order.wallet_used || 0) > 0) {
+          creditOrDebitUserWallet({ userId: order.user_id, orderId: id, type: 'CREDIT', amount: Number(order.wallet_used), reason: `Order #${id} cancelled — Wallet refund`, createdBy: user.name });
+        }
       }
       const nowIso = new Date().toISOString();
       db.prepare('UPDATE orders SET status=? WHERE id=?').run(status, id);

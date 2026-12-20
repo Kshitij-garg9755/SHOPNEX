@@ -728,7 +728,7 @@ async function renderUsersTab(content) {
 
         <div class="table-wrap">
           <table class="data-table">
-            <thead><tr><th>Name &amp; Phone</th><th>Email ID</th><th>Role</th><th>Status</th><th>Joined</th><th>Admin Actions</th></tr></thead>
+            <thead><tr><th>Name &amp; Phone</th><th>Email ID</th><th>Role</th><th>Wallet</th><th>Status</th><th>Joined</th><th>Admin Actions</th></tr></thead>
             <tbody id="adm-users-tbody"></tbody>
           </table>
         </div>
@@ -756,6 +756,12 @@ async function renderUsersTab(content) {
               ${['customer', 'seller', 'manager', 'delivery', 'admin'].map(r => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${r.toUpperCase()}</option>`).join('')}
             </select>`}
         </td>
+        <td>
+          <div style="display:flex;align-items:center;gap:6px">
+            <strong style="color:${Number(u.wallet_balance || 0) > 0 ? '#15803d' : 'var(--ink)'}">💳 ${money(u.wallet_balance || 0)}</strong>
+            <button class="btn btn-outline btn-sm" style="padding:2px 7px;font-size:10px" data-wallet-adj="${u.id}" data-uname="${esc(u.name)}" data-wbal="${Number(u.wallet_balance || 0)}">+/-</button>
+          </div>
+        </td>
         <td><span class="pill ${u.is_active ? 'pill-green' : 'pill-red'}">${u.is_active ? 'ACTIVE' : 'SUSPENDED'}</span></td>
         <td>${formatDate(u.created_at)}</td>
         <td>
@@ -766,7 +772,25 @@ async function renderUsersTab(content) {
           </div>
         </td>
       </tr>`;
-    }).join('') : '<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:24px">No accounts match this filter.</td></tr>';
+    }).join('') : '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:24px">No accounts match this filter.</td></tr>';
+
+    $$('[data-wallet-adj]', tbody).forEach(btn => btn.addEventListener('click', async () => {
+      const uid = Number(btn.dataset.walletAdj);
+      const raw = window.prompt(`Credit Wallet for ${btn.dataset.uname} (Current: ₹${btn.dataset.wbal}).\nEnter amount in ₹ (prefix - to debit):`, '100');
+      if (raw === null) return;
+      const num = Number(raw.trim());
+      if (!Number.isFinite(num) || num === 0) return showToast('Enter a valid non-zero amount.');
+      const reason = window.prompt('Reason / Note for Passbook:', num > 0 ? 'Wallet credit by Admin' : 'Wallet adjustment by Admin');
+      if (reason === null) return;
+      try {
+        const res = await api(`/api/admin/users/${uid}/wallet`, {
+          method: 'POST',
+          body: JSON.stringify({ type: num > 0 ? 'CREDIT' : 'DEBIT', amount: Math.abs(num), reason }),
+        });
+        showToast(`✓ Wallet updated! New balance: ${money(res.walletBalance)}`);
+        renderUsersTab(content);
+      } catch (err) { showToast(err.message); }
+    }));
 
     $$('[data-change-role]', tbody).forEach(sel => sel.addEventListener('change', async () => {
       try {
@@ -934,7 +958,9 @@ async function renderOrdersTab(content) {
           <div class="toolbar-left">
             <input class="input-search" id="adm-order-search" placeholder="Search #order or customer..." value="${esc(state.orderSearch)}" />
             <select class="select-input" id="adm-order-status">
-              ${['ALL', 'CONFIRMED', 'PACKED', 'SHIPPED', 'DELIVERED', 'CANCELLED'].map(s => `<option value="${s}" ${state.orderStatusFilter === s ? 'selected' : ''}>${s}</option>`).join('')}
+              <option value="ALL" ${state.orderStatusFilter === 'ALL' ? 'selected' : ''}>All Orders</option>
+              <option value="RETURNS" ${state.orderStatusFilter === 'RETURNS' ? 'selected' : ''}>🔁 Returns &amp; Refunds</option>
+              ${['CONFIRMED', 'PACKED', 'SHIPPED', 'DELIVERED', 'CANCELLED'].map(s => `<option value="${s}" ${state.orderStatusFilter === s ? 'selected' : ''}>${s}</option>`).join('')}
             </select>
           </div>
           <span class="pill pill-blue" id="adm-order-count"></span>
@@ -952,7 +978,11 @@ async function renderOrdersTab(content) {
 
   function paintOrders() {
     const filtered = data.orders.filter(o => {
-      if (state.orderStatusFilter !== 'ALL' && o.status !== state.orderStatusFilter) return false;
+      if (state.orderStatusFilter === 'RETURNS') {
+        if (!o.return_status && !(Number(o.refund_amount || 0) > 0)) return false;
+      } else if (state.orderStatusFilter !== 'ALL' && o.status !== state.orderStatusFilter) {
+        return false;
+      }
       const q = state.orderSearch.trim().toLowerCase();
       if (q && !`#${o.id} ${o.customer_name || ''} ${o.customer_email || ''} ${o.delivery_partner_name || ''}`.toLowerCase().includes(q)) return false;
       return true;
@@ -973,7 +1003,8 @@ async function renderOrdersTab(content) {
           ${(o.items || []).map(i => `${esc(i.title)} × ${i.quantity}`).join('<br/>')}
           <div style="margin-top:4px">
             <strong>${money(o.total)}</strong> · <span style="color:var(--muted)">${esc(o.payment_method)}</span>
-            ${o.payment_method && o.payment_method !== 'COD' ? `
+            ${Number(o.wallet_used || 0) > 0 ? `<div style="font-size:10px;color:#15803d;font-weight:700">💳 Wallet Used: ${money(o.wallet_used)}</div>` : ''}
+            ${o.payment_method && o.payment_method !== 'COD' && o.payment_method !== 'WALLET' ? `
               <div style="margin-top:4px;display:flex;gap:5px;align-items:center;flex-wrap:wrap">
                 <span class="pill ${o.payment_status === 'PAID' ? 'pill-green' : o.payment_status === 'FAILED' ? 'pill-red' : 'pill-amber'}">${o.payment_status === 'PAID' ? '✓ PAID' : o.payment_status === 'FAILED' ? '✕ UNPAID' : '⏳ VERIFY UTR'}</span>
                 ${o.payment_ref ? `<code style="font-size:10px;background:#f1f5f9;padding:1px 5px;border-radius:4px">${esc(o.payment_ref)}</code>` : ''}
@@ -997,9 +1028,45 @@ async function renderOrdersTab(content) {
             ${o.status !== 'CANCELLED' ? `<button class="btn btn-lime btn-sm" data-adm-livemap="${o.id}">📍 Live Map</button>` : ''}
           </div>
           ${o.dp_location_label ? `<div style="font-size:10px;color:var(--blue);margin-top:4px;font-weight:700">📡 ${esc(o.dp_location_label)} (${o.dp_eta_mins ?? '--'}m ETA)</div>` : ''}
+          ${o.return_status || Number(o.refund_amount || 0) > 0 ? `
+            <div style="margin-top:6px;padding:7px 9px;border-radius:8px;background:${Number(o.refund_amount || 0) > 0 ? '#ecfdf5' : '#fffbeb'};border:1px solid ${Number(o.refund_amount || 0) > 0 ? '#86efac' : '#fde68a'};font-size:10.5px">
+              <div style="font-weight:800;color:${Number(o.refund_amount || 0) > 0 ? '#166534' : '#92400e'}">
+                🔁 ${esc(o.return_type || 'RETURN')}: ${esc((o.return_status || 'COMPLETED').replace(/_/g, ' '))}
+              </div>
+              ${o.return_reason ? `<div style="color:#475569;margin-top:2px">Reason: ${esc(o.return_reason)}</div>` : ''}
+              ${Number(o.refund_amount || 0) > 0 ? `
+                <div style="color:#15803d;font-weight:800;margin-top:4px">✓ ${money(o.refund_amount)} Transferred to Wallet (${esc(o.refunded_by || 'Admin')})</div>
+              ` : (o.status !== 'CANCELLED' ? `
+                <div style="display:flex;gap:5px;align-items:center;margin-top:5px;flex-wrap:wrap">
+                  <input type="number" min="1" max="${Number(o.total)}" step="1" value="${Math.round(Number(o.total))}" id="adm-refund-amt-${o.id}" style="width:80px;height:28px;border:1px solid #cbd5e1;border-radius:6px;padding:0 6px;font-size:11px;font-weight:700" />
+                  <button type="button" class="btn btn-primary btn-sm" style="padding:3px 9px;font-size:10.5px" data-refund-wallet="${o.id}">💸 Transfer Refund to Wallet</button>
+                </div>
+              ` : '')}
+            </div>` : ''}
         </td>
       </tr>`;
     }).join('') : '<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:24px">No orders match this filter.</td></tr>';
+
+    $$('[data-refund-wallet]', tbody).forEach(btn => btn.addEventListener('click', async () => {
+      const oid = Number(btn.dataset.refundWallet);
+      const amtInput = $(`#adm-refund-amt-${oid}`, tbody);
+      const amount = Number(amtInput?.value || 0);
+      if (!Number.isFinite(amount) || amount <= 0) return showToast('Enter a valid refund amount.');
+      btn.disabled = true;
+      btn.textContent = 'Transferring...';
+      try {
+        const res = await api(`/api/admin/orders/${oid}/refund-wallet`, {
+          method: 'POST',
+          body: JSON.stringify({ amount }),
+        });
+        showToast(`✓ ₹${res.refundAmount} transferred to Customer Wallet on behalf of Admin!${res.emailSent ? ' (Email sent)' : ''}`);
+        renderOrdersTab(content);
+      } catch (err) {
+        showToast(err.message);
+        btn.disabled = false;
+        btn.textContent = '💸 Transfer Refund to Wallet';
+      }
+    }));
 
     $$('[data-verify-pay]', tbody).forEach(btn => btn.addEventListener('click', async () => {
       try {
