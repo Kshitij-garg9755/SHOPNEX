@@ -67,6 +67,83 @@ function mat3NormalFromMat4(m) {
 }
 
 // Geometry Builders (returns { positions, normals, indices })
+function buildRoundedBox(w = 1, h = 1, d = 1, r = 0.08, seg = 3) {
+  const rad = Math.min(r, w * 0.45, h * 0.45, d * 0.45);
+  if (rad <= 0.002) return buildBox(w, h, d);
+  const s = Math.max(2, seg);
+  const n = s * 2 + 1;
+  const hw = w / 2 - rad, hh = h / 2 - rad, hd = d / 2 - rad;
+  const positions = [], normals = [], indices = [];
+  const faces = [
+    [[0, 0, 1], [1, 0, 0], [0, 1, 0]],
+    [[0, 0, -1], [-1, 0, 0], [0, 1, 0]],
+    [[0, 1, 0], [1, 0, 0], [0, 0, -1]],
+    [[0, -1, 0], [1, 0, 0], [0, 0, 1]],
+    [[1, 0, 0], [0, 0, -1], [0, 1, 0]],
+    [[-1, 0, 0], [0, 0, 1], [0, 1, 0]],
+  ];
+  let base = 0;
+  for (const [fn, uDir, vDir] of faces) {
+    for (let iy = 0; iy < n; iy++) {
+      const tv = (iy / (n - 1)) * 2 - 1;
+      for (let ix = 0; ix < n; ix++) {
+        const tu = (ix / (n - 1)) * 2 - 1;
+        const p = [
+          fn[0] + uDir[0] * tu + vDir[0] * tv,
+          fn[1] + uDir[1] * tu + vDir[1] * tv,
+          fn[2] + uDir[2] * tu + vDir[2] * tv,
+        ];
+        const len = Math.hypot(p[0], p[1], p[2]) || 1;
+        const nx = p[0] / len, ny = p[1] / len, nz = p[2] / len;
+        const cx = Math.sign(p[0]) * hw, cy = Math.sign(p[1]) * hh, cz = Math.sign(p[2]) * hd;
+        positions.push(cx + nx * rad, cy + ny * rad, cz + nz * rad);
+        normals.push(nx, ny, nz);
+      }
+    }
+    for (let iy = 0; iy < n - 1; iy++) {
+      for (let ix = 0; ix < n - 1; ix++) {
+        const a = base + iy * n + ix;
+        const b = a + n;
+        indices.push(a, b, a + 1, b, b + 1, a + 1);
+      }
+    }
+    base += n * n;
+  }
+  return { positions: new Float32Array(positions), normals: new Float32Array(normals), indices: new Uint16Array(indices) };
+}
+
+function buildLathe(points, seg = 32) {
+  const positions = [], normals = [], indices = [];
+  const count = points.length;
+  const tangents = points.map((pt, i) => {
+    const prev = points[Math.max(0, i - 1)];
+    const next = points[Math.min(count - 1, i + 1)];
+    const dr = next[0] - prev[0];
+    const dy = next[1] - prev[1];
+    const len = Math.hypot(dr, dy) || 1;
+    return [dy / len, -dr / len];
+  });
+  for (let j = 0; j < count; j++) {
+    const [r, y] = points[j];
+    const [nr, ny] = tangents[j];
+    for (let i = 0; i <= seg; i++) {
+      const a = (i / seg) * Math.PI * 2;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      positions.push(r * ca, y, r * sa);
+      normals.push(nr * ca, ny, nr * sa);
+    }
+  }
+  const stride = seg + 1;
+  for (let j = 0; j < count - 1; j++) {
+    for (let i = 0; i < seg; i++) {
+      const a = j * stride + i;
+      const b = a + stride;
+      indices.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+  }
+  return { positions: new Float32Array(positions), normals: new Float32Array(normals), indices: new Uint16Array(indices) };
+}
+
 function buildBox(w = 1, h = 1, d = 1) {
   const x = w / 2, y = h / 2, z = d / 2;
   const faces = [
@@ -206,13 +283,21 @@ export const MODEL_3D_GROUPS = [
       { id: 'band', label: '🏃 Fitness Band' },
       { id: 'speaker', label: '🔊 Smart Speaker' },
       { id: 'camera', label: '📷 Camera / DSLR' },
+      { id: 'keyboard', label: '⌨️ Mechanical Keyboard' },
+      { id: 'mouse', label: '🖱️ Wireless Pro Mouse' },
+      { id: 'console', label: '🎮 Gaming Console & Pad' },
     ],
   },
   {
     label: 'Medical & Pharmacy',
     items: [
-      { id: 'medicine', label: '💊 Medicine / Tablets & Syrup' },
-      { id: 'firstaid', label: '🩺 First-Aid & Medical Kit' },
+      { id: 'medicine', label: '💊 Medicine Bottle & Tablets' },
+      { id: 'syrup', label: '🧴 Cough Syrup & Dosing Cup' },
+      { id: 'firstaid', label: '🩹 First-Aid & Medical Kit' },
+      { id: 'stethoscope', label: '🩺 Clinical Stethoscope' },
+      { id: 'oximeter', label: '📟 Pulse Oximeter' },
+      { id: 'thermometer', label: '🌡️ IR Digital Thermometer' },
+      { id: 'inhaler', label: '💨 Asthma Inhaler / Spray' },
     ],
   },
   {
@@ -224,6 +309,9 @@ export const MODEL_3D_GROUPS = [
       { id: 'chair', label: '🪑 Gaming / Office Chair' },
       { id: 'bottle', label: '🍶 Flask / Water Bottle' },
       { id: 'book', label: '📚 Books & Study Set' },
+      { id: 'dumbbell', label: '🏋️ Gym Dumbbell Set' },
+      { id: 'coffee', label: '☕ Espresso Coffee Maker' },
+      { id: 'guitar', label: '🎸 Acoustic / Studio Guitar' },
       { id: 'box', label: '📦 3D Showcase Cube' },
     ],
   },
@@ -262,37 +350,37 @@ function getModelParts(modelType) {
       break;
     }
     case 'phone': {
-      // Titanium Frame
-      add(buildBox(0.92, 1.82, 0.11), [0, 0.02, 0], [0,0,0], [1,1,1], 'metal', 95, [0, 0, -0.25]);
-      // Back colored glass
-      add(buildBox(0.86, 1.76, 0.04), [0, 0.02, -0.05], [0,0,0], [1,1,1], 'primary', 80, [0, 0, -0.65]);
-      // Glowing OLED Screen
-      add(buildBox(0.84, 1.72, 0.03), [0, 0.02, 0.05], [0,0,0], [1,1,1], 'screen', 120, [0, 0, 0.55]);
-      // Dynamic Island / Notch
-      add(buildBox(0.26, 0.055, 0.02), [0, 0.78, 0.068], [0,0,0], [1,1,1], 'dark', 30, [0, 0.15, 0.7]);
+      // Chamfered Titanium Frame
+      add(buildRoundedBox(0.92, 1.82, 0.11, 0.045, 3), [0, 0.02, 0], [0,0,0], [1,1,1], 'metal', 98, [0, 0, -0.25]);
+      // Back colored matte glass
+      add(buildRoundedBox(0.86, 1.76, 0.04, 0.02, 2), [0, 0.02, -0.05], [0,0,0], [1,1,1], 'primary', 80, [0, 0, -0.65]);
+      // Glossy OLED Screen
+      add(buildRoundedBox(0.84, 1.72, 0.03, 0.015, 2), [0, 0.02, 0.05], [0,0,0], [1,1,1], 'screen', 120, [0, 0, 0.55]);
+      // Dynamic Island
+      add(buildRoundedBox(0.26, 0.055, 0.02, 0.01, 2), [0, 0.78, 0.068], [0,0,0], [1,1,1], 'dark', 30, [0, 0.15, 0.7]);
       // Screen UI Accent Cards
-      add(buildBox(0.68, 0.42, 0.015), [0, 0.34, 0.068], [0,0,0], [1,1,1], 'glow', 100, [0, 0.1, 0.8]);
-      add(buildBox(0.32, 0.42, 0.015), [-0.18, -0.18, 0.068], [0,0,0], [1,1,1], 'accent', 80, [-0.15, 0, 0.8]);
-      add(buildBox(0.32, 0.42, 0.015), [0.18, -0.18, 0.068], [0,0,0], [1,1,1], 'light', 60, [0.15, 0, 0.8]);
+      add(buildRoundedBox(0.68, 0.42, 0.015, 0.008, 2), [0, 0.34, 0.068], [0,0,0], [1,1,1], 'glow', 100, [0, 0.1, 0.8]);
+      add(buildRoundedBox(0.32, 0.42, 0.015, 0.008, 2), [-0.18, -0.18, 0.068], [0,0,0], [1,1,1], 'accent', 80, [-0.15, 0, 0.8]);
+      add(buildRoundedBox(0.32, 0.42, 0.015, 0.008, 2), [0.18, -0.18, 0.068], [0,0,0], [1,1,1], 'light', 60, [0.15, 0, 0.8]);
       // Triple Camera Module on back
-      add(buildBox(0.38, 0.42, 0.05), [-0.21, 0.62, -0.08], [0,0,0], [1,1,1], 'dark', 60, [-0.2, 0.2, -0.95]);
+      add(buildRoundedBox(0.38, 0.42, 0.05, 0.025, 2), [-0.21, 0.62, -0.08], [0,0,0], [1,1,1], 'dark', 60, [-0.2, 0.2, -0.95]);
       for (const [cx, cy] of [[-0.29, 0.72], [-0.29, 0.52], [-0.12, 0.62]]) {
-        add(buildCylinder(0.075, 0.075, 0.05, 18), [cx, cy, -0.11], [Math.PI / 2, 0, 0], [1,1,1], 'metal', 110, [-0.2, 0.2, -1.15]);
-        add(buildCylinder(0.048, 0.048, 0.055, 16), [cx, cy, -0.118], [Math.PI / 2, 0, 0], [1,1,1], 'glow', 120, [-0.2, 0.2, -1.2]);
+        add(buildCylinder(0.075, 0.075, 0.05, 20), [cx, cy, -0.11], [Math.PI / 2, 0, 0], [1,1,1], 'metal', 110, [-0.2, 0.2, -1.15]);
+        add(buildCylinder(0.048, 0.048, 0.055, 18), [cx, cy, -0.118], [Math.PI / 2, 0, 0], [1,1,1], 'glass', 120, [-0.2, 0.2, -1.2]);
       }
       break;
     }
     case 'laptop': {
-      // Base Chassis
-      add(buildBox(1.85, 0.09, 1.24), [0, -0.46, 0.14], [0,0,0], [1,1,1], 'primary', 82, [0, -0.3, 0.2]);
-      // Keyboard deck & trackpad
-      add(buildBox(1.56, 0.02, 0.56), [0, -0.405, -0.04], [0,0,0], [1,1,1], 'dark', 24, [0, -0.1, 0.2]);
-      add(buildBox(0.62, 0.015, 0.36), [0, -0.406, 0.48], [0,0,0], [1,1,1], 'metal', 70, [0, -0.1, 0.45]);
-      // Lid & Glowing Display
-      add(buildBox(1.85, 1.18, 0.06), [0, 0.11, -0.58], [-0.22, 0, 0], [1,1,1], 'primary', 85, [0, 0.45, -0.45]);
-      add(buildBox(1.74, 1.06, 0.02), [0, 0.11, -0.55], [-0.22, 0, 0], [1,1,1], 'screen', 120, [0, 0.45, -0.2]);
-      add(buildBox(0.75, 0.42, 0.015), [-0.36, 0.16, -0.535], [-0.22, 0, 0], [1,1,1], 'glow', 100, [-0.2, 0.5, 0]);
-      add(buildBox(0.65, 0.42, 0.015), [0.42, 0.16, -0.535], [-0.22, 0, 0], [1,1,1], 'accent', 90, [0.2, 0.5, 0]);
+      // CNC Aluminum Unibody Base
+      add(buildRoundedBox(1.85, 0.09, 1.24, 0.035, 3), [0, -0.46, 0.14], [0,0,0], [1,1,1], 'primary', 85, [0, -0.3, 0.2]);
+      // Keyboard deck & glass trackpad
+      add(buildRoundedBox(1.56, 0.02, 0.56, 0.01, 2), [0, -0.405, -0.04], [0,0,0], [1,1,1], 'rubber', 24, [0, -0.1, 0.2]);
+      add(buildRoundedBox(0.62, 0.015, 0.36, 0.008, 2), [0, -0.406, 0.48], [0,0,0], [1,1,1], 'metal', 75, [0, -0.1, 0.45]);
+      // Lid & Glossy Retina Display
+      add(buildRoundedBox(1.85, 1.18, 0.06, 0.025, 3), [0, 0.11, -0.58], [-0.22, 0, 0], [1,1,1], 'primary', 85, [0, 0.45, -0.45]);
+      add(buildRoundedBox(1.74, 1.06, 0.02, 0.01, 2), [0, 0.11, -0.55], [-0.22, 0, 0], [1,1,1], 'screen', 120, [0, 0.45, -0.2]);
+      add(buildRoundedBox(0.75, 0.42, 0.015, 0.008, 2), [-0.36, 0.16, -0.535], [-0.22, 0, 0], [1,1,1], 'glow', 100, [-0.2, 0.5, 0]);
+      add(buildRoundedBox(0.65, 0.42, 0.015, 0.008, 2), [0.42, 0.16, -0.535], [-0.22, 0, 0], [1,1,1], 'accent', 90, [0.2, 0.5, 0]);
       break;
     }
     case 'watch': {
@@ -557,30 +645,136 @@ function getModelParts(modelType) {
       break;
     }
     case 'medicine': {
-      // Pharmacy bottle + child-safe cap + blister tablet strip + medical cross badge
-      add(buildCylinder(0.36, 0.36, 0.98, 28), [-0.26, -0.32, 0], [0,0,0], [1,1,1], 'light', 75, [-0.4, -0.1, 0]);
-      add(buildBox(0.56, 0.44, 0.06), [-0.26, -0.32, 0.34], [0,0,0], [1,1,1], 'primary', 55, [-0.4, -0.1, 0.35]);
-      add(buildCylinder(0.28, 0.28, 0.22, 24), [-0.26, 0.28, 0], [0,0,0], [1,1,1], 'accent', 70, [-0.4, 0.55, 0]);
-      // Blister tablet pack leaning beside bottle
-      add(buildBox(0.68, 0.96, 0.07), [0.42, -0.30, 0.08], [0, -0.25, -0.06], [1,1,1], 'metal', 98, [0.55, 0, 0.2]);
-      for (const py of [-0.52, -0.28, -0.04]) {
+      // Sculpted Pharmacy Bottle (Lathe) + Label + Child-Safe Cap + Metallic Blister Strip
+      add(buildLathe([[0, -0.54], [0.34, -0.54], [0.37, -0.48], [0.37, 0.24], [0.32, 0.34], [0.22, 0.38], [0.22, 0.48], [0, 0.48]], 32), [-0.28, -0.24, 0], [0,0,0], [1,1,1], 'amber', 95, [-0.45, -0.1, 0]);
+      add(buildCylinder(0.376, 0.376, 0.46, 32), [-0.28, -0.34, 0], [0,0,0], [1,1,1], 'light', 55, [-0.45, -0.1, 0.2]);
+      add(buildBox(0.36, 0.10, 0.04), [-0.28, -0.30, 0.36], [0,0,0], [1,1,1], 'primary', 60, [-0.45, -0.1, 0.4]);
+      add(buildBox(0.10, 0.32, 0.04), [-0.28, -0.30, 0.36], [0,0,0], [1,1,1], 'primary', 60, [-0.45, -0.1, 0.4]);
+      add(buildLathe([[0, 0], [0.29, 0], [0.29, 0.22], [0.26, 0.25], [0, 0.25]], 28), [-0.28, 0.23, 0], [0,0,0], [1,1,1], 'accent', 75, [-0.45, 0.65, 0]);
+      // Foil Blister Tablet Pack beside bottle
+      add(buildRoundedBox(0.68, 0.96, 0.06, 0.025, 2), [0.42, -0.30, 0.08], [0, -0.25, -0.06], [1,1,1], 'metal', 105, [0.58, 0, 0.25]);
+      for (const py of [-0.54, -0.30, -0.06]) {
         for (const px of [0.28, 0.54]) {
-          add(buildSphere(0.08, 12, 10), [px, py, 0.14], [0,0,0], [1, 0.7, 0.7], 'primary', 85, [0.65, py * 0.6, 0.45]);
+          add(buildSphere(0.075, 16, 12), [px, py, 0.13], [0,0,0], [1.15, 0.72, 0.72], 'primary', 90, [0.68, py * 0.6, 0.48]);
         }
       }
       break;
     }
+    case 'syrup': {
+      // Clinical Amber Cough Syrup Bottle + Tamper Neck + Translucent Dosing Cup
+      add(buildLathe([[0, -0.70], [0.40, -0.70], [0.43, -0.62], [0.43, 0.18], [0.36, 0.34], [0.16, 0.48], [0.16, 0.64], [0, 0.64]], 36), [-0.22, -0.18, 0], [0,0,0], [1,1,1], 'amber', 105, [-0.35, -0.1, 0]);
+      add(buildCylinder(0.436, 0.436, 0.52, 36), [-0.22, -0.36, 0], [0,0,0], [1,1,1], 'light', 60, [-0.35, -0.1, 0.2]);
+      add(buildCylinder(0.439, 0.439, 0.14, 36), [-0.22, -0.24, 0], [0,0,0], [1,1,1], 'primary', 70, [-0.35, -0.1, 0.28]);
+      add(buildLathe([[0, 0], [0.20, 0], [0.20, 0.20], [0.17, 0.23], [0, 0.23]], 28), [-0.22, 0.44, 0], [0,0,0], [1,1,1], 'metal', 105, [-0.35, 0.75, 0]);
+      // Measuring Dosing Cup beside bottle
+      add(buildLathe([[0, 0], [0.18, 0], [0.24, 0.36], [0.22, 0.36], [0.16, 0.04], [0, 0.04]], 28), [0.54, -0.88, 0.12], [0,0,0], [1,1,1], 'glass', 115, [0.7, -0.4, 0.2]);
+      break;
+    }
     case 'firstaid': {
-      // Medical First-Aid Box + top handle + raised 3D Medical Cross + side thermometer
-      add(buildBox(1.36, 0.94, 0.52), [0, -0.18, 0], [0,0,0], [1,1,1], 'light', 62, [0, -0.1, 0]);
-      add(buildBox(1.38, 0.12, 0.54), [0, 0.18, 0], [0,0,0], [1,1,1], 'metal', 95, [0, 0.25, 0]);
-      add(buildTorus(0.24, 0.045, 22, 10, Math.PI), [0, 0.34, 0], [0,0,0], [1,1,1], 'dark', 45, [0, 0.65, 0]);
-      // Raised 3D Medical Cross (+) on front
-      add(buildBox(0.46, 0.15, 0.07), [0, -0.18, 0.28], [0,0,0], [1,1,1], 'accent', 80, [0, -0.1, 0.55]);
-      add(buildBox(0.15, 0.46, 0.07), [0, -0.18, 0.28], [0,0,0], [1,1,1], 'accent', 80, [0, -0.1, 0.55]);
-      // Digital thermometer beside kit
-      add(buildBox(0.12, 0.88, 0.08), [0.84, -0.22, 0.08], [0, 0, -0.12], [1,1,1], 'primary', 72, [1.05, 0, 0.2]);
-      add(buildBox(0.08, 0.22, 0.09), [0.85, -0.05, 0.09], [0, 0, -0.12], [1,1,1], 'screen', 110, [1.05, 0.1, 0.35]);
+      // Bevelled Medical First-Aid Case + Latches + Handle + Raised 3D Cross + Digital Thermometer
+      add(buildRoundedBox(1.36, 0.94, 0.52, 0.07, 3), [0, -0.18, 0], [0,0,0], [1,1,1], 'light', 68, [0, -0.1, 0]);
+      add(buildRoundedBox(1.38, 0.12, 0.54, 0.03, 2), [0, 0.18, 0], [0,0,0], [1,1,1], 'metal', 100, [0, 0.25, 0]);
+      add(buildTorus(0.24, 0.045, 24, 12, Math.PI), [0, 0.34, 0], [0,0,0], [1,1,1], 'rubber', 45, [0, 0.65, 0]);
+      add(buildRoundedBox(0.46, 0.15, 0.07, 0.02, 2), [0, -0.18, 0.27], [0,0,0], [1,1,1], 'accent', 85, [0, -0.1, 0.55]);
+      add(buildRoundedBox(0.15, 0.46, 0.07, 0.02, 2), [0, -0.18, 0.27], [0,0,0], [1,1,1], 'accent', 85, [0, -0.1, 0.55]);
+      add(buildRoundedBox(0.12, 0.88, 0.08, 0.03, 2), [0.84, -0.22, 0.08], [0, 0, -0.12], [1,1,1], 'primary', 75, [1.05, 0, 0.2]);
+      add(buildRoundedBox(0.08, 0.22, 0.09, 0.015, 2), [0.85, -0.05, 0.09], [0, 0, -0.12], [1,1,1], 'screen', 115, [1.05, 0.1, 0.35]);
+      break;
+    }
+    case 'stethoscope': {
+      // Brushed Stainless Chestpiece Bell + Acoustic Rubber Tubing + Binaural Earpieces
+      add(buildLathe([[0, -0.08], [0.28, -0.08], [0.30, 0], [0.18, 0.08], [0.10, 0.18], [0, 0.18]], 32), [0.22, -0.68, 0.22], [0.25, 0, 0], [1,1,1], 'metal', 115, [0.35, -0.65, 0.45]);
+      add(buildTorus(0.56, 0.048, 32, 12, Math.PI * 1.15), [-0.08, -0.12, 0], [0, 0.2, 2.3], [1,1,1], 'rubber', 32, [-0.35, -0.1, 0]);
+      add(buildTorus(0.46, 0.042, 28, 12, Math.PI), [0, 0.32, 0], [0, 0, Math.PI], [1,1,1], 'primary', 72, [0, 0.55, 0]);
+      for (const side of [-1, 1]) {
+        add(buildCylinder(0.03, 0.03, 0.56, 16), [side * 0.40, 0.58, 0], [0, 0, side * 0.22], [1,1,1], 'metal', 110, [side * 0.5, 0.7, 0]);
+        add(buildSphere(0.072, 14, 12), [side * 0.32, 0.86, 0], [0,0,0], [1, 1.15, 1], 'light', 40, [side * 0.4, 0.95, 0]);
+      }
+      break;
+    }
+    case 'oximeter': {
+      // Hinged Fingertip Pulse Oximeter + OLED SpO2 Display + Sensor Cushion
+      add(buildRoundedBox(0.92, 0.26, 0.58, 0.08, 3), [0, -0.22, 0], [0,0,0], [1,1,1], 'light', 70, [0, -0.45, 0]);
+      add(buildRoundedBox(0.94, 0.24, 0.58, 0.08, 3), [0, 0.08, 0], [0.06, 0, 0], [1,1,1], 'primary', 80, [0, 0.35, 0]);
+      add(buildRoundedBox(0.68, 0.03, 0.40, 0.015, 2), [-0.04, 0.20, 0], [0.06, 0, 0], [1,1,1], 'screen', 120, [0, 0.55, 0]);
+      add(buildRoundedBox(0.24, 0.02, 0.14, 0.008, 2), [-0.14, 0.215, -0.06], [0.06, 0, 0], [1,1,1], 'glow', 110, [-0.1, 0.65, 0]);
+      add(buildRoundedBox(0.18, 0.02, 0.14, 0.008, 2), [0.12, 0.215, 0.08], [0.06, 0, 0], [1,1,1], 'accent', 100, [0.1, 0.65, 0]);
+      add(buildCylinder(0.08, 0.08, 0.04, 20), [0.34, 0.20, 0], [0.06, 0, 0], [1,1,1], 'metal', 105, [0.45, 0.5, 0]);
+      break;
+    }
+    case 'thermometer': {
+      // Infrared Non-Contact Digital Thermometer Gun
+      add(buildRoundedBox(0.32, 0.92, 0.34, 0.08, 3), [0, -0.36, -0.14], [0.24, 0, 0], [1,1,1], 'light', 68, [0, -0.45, -0.2]);
+      add(buildRoundedBox(0.36, 0.40, 1.12, 0.10, 3), [0, 0.18, 0.14], [0,0,0], [1,1,1], 'primary', 78, [0, 0.35, 0.1]);
+      add(buildLathe([[0, 0], [0.14, 0], [0.16, 0.16], [0.11, 0.22], [0, 0.22]], 24), [0, 0.18, 0.72], [Math.PI / 2, 0, 0], [1,1,1], 'metal', 110, [0, 0.35, 0.85]);
+      add(buildCylinder(0.09, 0.09, 0.03, 20), [0, 0.18, 0.84], [Math.PI / 2, 0, 0], [1,1,1], 'glass', 120, [0, 0.35, 0.98]);
+      add(buildRoundedBox(0.24, 0.22, 0.04, 0.02, 2), [0, 0.20, -0.42], [0,0,0], [1,1,1], 'screen', 120, [0, 0.4, -0.55]);
+      add(buildRoundedBox(0.14, 0.18, 0.12, 0.03, 2), [0, -0.06, 0.06], [0.24, 0, 0], [1,1,1], 'accent', 70, [0, -0.05, 0.25]);
+      break;
+    }
+    case 'inhaler': {
+      // Pressurized Asthma Inhaler / Nasal Spray
+      add(buildRoundedBox(0.42, 1.06, 0.38, 0.09, 3), [0, -0.14, -0.08], [0,0,0], [1,1,1], 'primary', 74, [0, -0.2, -0.1]);
+      add(buildRoundedBox(0.38, 0.34, 0.56, 0.08, 3), [0, -0.50, 0.22], [0,0,0], [1,1,1], 'light', 70, [0, -0.45, 0.4]);
+      add(buildRoundedBox(0.40, 0.36, 0.22, 0.06, 2), [0, -0.50, 0.50], [0,0,0], [1,1,1], 'accent', 75, [0, -0.45, 0.78]);
+      add(buildLathe([[0, 0], [0.16, 0], [0.16, 0.66], [0.13, 0.72], [0, 0.72]], 28), [0, 0.26, -0.08], [0,0,0], [1,1,1], 'metal', 112, [0, 0.65, -0.1]);
+      break;
+    }
+    case 'keyboard': {
+      // Anodized Aluminum Mechanical RGB Keyboard + Volume Knob + Keycap Clusters
+      add(buildRoundedBox(1.92, 0.12, 0.86, 0.04, 3), [0, -0.34, 0.06], [0.14, 0, 0], [1,1,1], 'metal', 96, [0, -0.4, 0]);
+      add(buildRoundedBox(1.90, 0.04, 0.84, 0.02, 2), [0, -0.39, 0.06], [0.14, 0, 0], [1,1,1], 'glow', 110, [0, -0.55, 0]);
+      add(buildRoundedBox(1.78, 0.05, 0.72, 0.02, 2), [0, -0.27, 0.05], [0.14, 0, 0], [1,1,1], 'dark', 35, [0, -0.1, 0]);
+      for (const r of [-0.22, -0.06, 0.10, 0.26]) {
+        add(buildRoundedBox(1.66, 0.06, 0.11, 0.015, 2), [0, -0.23 - r * 0.14, 0.05 + r], [0.14, 0, 0], [1,1,1], r === 0.26 ? 'primary' : 'light', 50, [0, 0.15, r * 0.5]);
+      }
+      add(buildCylinder(0.065, 0.065, 0.08, 22), [0.80, -0.22, -0.22], [0.14, 0, 0], [1,1,1], 'accent', 100, [0.95, 0.2, -0.25]);
+      break;
+    }
+    case 'mouse': {
+      // Sculpted Ergonomic Pro Wireless Mouse + Metal Scroll Wheel
+      add(buildRoundedBox(0.74, 0.34, 1.24, 0.16, 4), [0, -0.26, 0], [0,0,0], [1,1,1], 'primary', 82, [0, 0, 0]);
+      add(buildRoundedBox(0.68, 0.12, 1.18, 0.06, 3), [0, -0.40, 0], [0,0,0], [1,1,1], 'dark', 35, [0, -0.35, 0]);
+      add(buildCylinder(0.08, 0.08, 0.10, 22), [0, -0.08, 0.32], [0, 0, Math.PI / 2], [1,1,1], 'metal', 110, [0, 0.35, 0.45]);
+      add(buildRoundedBox(0.05, 0.06, 0.32, 0.02, 2), [-0.36, -0.24, 0.12], [0,0,0], [1,1,1], 'accent', 80, [-0.55, 0, 0.1]);
+      break;
+    }
+    case 'console': {
+      // Sleek Dual-Tone Gaming Console Tower + Wireless Gamepad
+      add(buildRoundedBox(0.42, 1.56, 0.96, 0.06, 3), [-0.32, -0.14, -0.08], [0, 0.22, 0], [1,1,1], 'light', 75, [-0.45, 0.1, -0.2]);
+      add(buildRoundedBox(0.32, 1.48, 0.88, 0.04, 2), [-0.32, -0.14, -0.08], [0, 0.22, 0], [1,1,1], 'dark', 45, [-0.45, 0.1, -0.2]);
+      add(buildRoundedBox(0.36, 1.46, 0.04, 0.015, 2), [-0.26, -0.14, 0.36], [0, 0.22, 0], [1,1,1], 'glow', 110, [-0.35, 0.1, 0.2]);
+      // Wireless Gamepad beside tower
+      add(buildRoundedBox(0.84, 0.22, 0.48, 0.09, 3), [0.44, -0.68, 0.28], [-0.2, -0.25, 0], [1,1,1], 'primary', 72, [0.65, -0.4, 0.45]);
+      add(buildCylinder(0.06, 0.06, 0.08, 16), [0.30, -0.56, 0.32], [-0.2, 0, 0], [1,1,1], 'dark', 35, [0.5, -0.1, 0.55]);
+      add(buildCylinder(0.06, 0.06, 0.08, 16), [0.58, -0.56, 0.26], [-0.2, 0, 0], [1,1,1], 'accent', 75, [0.8, -0.1, 0.55]);
+      break;
+    }
+    case 'dumbbell': {
+      // Chrome Knurled Handle + Hex Rubber Weight Plates
+      add(buildCylinder(0.065, 0.065, 1.44, 24), [0, -0.24, 0], [0, 0, Math.PI / 2], [1,1,1], 'metal', 112, [0, 0.2, 0]);
+      for (const side of [-1, 1]) {
+        add(buildCylinder(0.38, 0.38, 0.18, 6), [side * 0.52, -0.24, 0], [0, 0, Math.PI / 2], [1,1,1], 'rubber', 32, [side * 0.75, 0, 0]);
+        add(buildCylinder(0.32, 0.32, 0.16, 6), [side * 0.70, -0.24, 0], [0, 0, Math.PI / 2], [1,1,1], 'primary', 72, [side * 1.0, 0, 0]);
+      }
+      break;
+    }
+    case 'coffee': {
+      // Brushed Stainless Espresso Machine + Portafilter + Ceramic Cup
+      add(buildRoundedBox(0.96, 1.32, 0.92, 0.08, 3), [0, -0.18, -0.06], [0,0,0], [1,1,1], 'metal', 102, [0, 0.1, -0.2]);
+      add(buildRoundedBox(0.86, 0.62, 0.74, 0.04, 2), [0, -0.46, 0.04], [0,0,0], [1,1,1], 'dark', 40, [0, -0.2, 0]);
+      add(buildRoundedBox(0.90, 0.22, 0.28, 0.04, 2), [0, 0.30, 0.38], [0,0,0], [1,1,1], 'primary', 85, [0, 0.45, 0.4]);
+      add(buildCylinder(0.14, 0.14, 0.12, 22), [0, 0.12, 0.36], [0,0,0], [1,1,1], 'metal', 110, [0, 0.25, 0.5]);
+      add(buildLathe([[0, 0], [0.16, 0], [0.20, 0.28], [0.18, 0.28], [0.14, 0.04], [0, 0.04]], 24), [0, -0.74, 0.36], [0,0,0], [1,1,1], 'light', 85, [0, -0.4, 0.65]);
+      break;
+    }
+    case 'guitar': {
+      // Sculpted Acoustic / Studio Guitar Body + Neck + Soundhole + Headstock
+      add(buildCylinder(0.56, 0.56, 0.22, 28), [0, -0.56, 0], [Math.PI / 2, 0, 0], [1.05, 1, 1], 'primary', 82, [0, -0.35, 0]);
+      add(buildCylinder(0.42, 0.42, 0.22, 28), [0, -0.06, 0], [Math.PI / 2, 0, 0], [1, 1, 1], 'primary', 82, [0, 0, 0]);
+      add(buildCylinder(0.19, 0.19, 0.03, 24), [0, -0.22, 0.12], [Math.PI / 2, 0, 0], [1,1,1], 'dark', 25, [0, -0.1, 0.25]);
+      add(buildRoundedBox(0.14, 1.05, 0.08, 0.02, 2), [0, 0.66, 0], [0,0,0], [1,1,1], 'dark', 45, [0, 0.65, 0]);
+      add(buildRoundedBox(0.24, 0.32, 0.07, 0.03, 2), [0, 1.24, -0.02], [-0.1, 0, 0], [1,1,1], 'accent', 75, [0, 1.05, 0]);
       break;
     }
     default: {
@@ -618,19 +812,55 @@ const FRAG_SRC = `
   uniform vec3 uColor;
   uniform vec3 uGlow;
   uniform float uShininess;
+  uniform float uMetalness;
+  uniform float uRoughness;
   uniform vec3 uCameraPos;
+
+  vec3 studioEnv(vec3 R, float rough) {
+    float up = clamp(R.y * 0.5 + 0.5, 0.0, 1.0);
+    vec3 sky = mix(vec3(0.08, 0.10, 0.15), vec3(0.76, 0.85, 0.98), pow(up, 1.4));
+    float softbox1 = smoothstep(0.68, 0.92, dot(R, normalize(vec3(0.55, 0.72, 0.42))));
+    float softbox2 = smoothstep(0.72, 0.94, dot(R, normalize(vec3(-0.65, 0.45, -0.35))));
+    float horizon = exp(-abs(R.y) * 5.0) * 0.32;
+    vec3 env = sky + vec3(1.15, 1.12, 1.06) * softbox1 * (1.0 - rough * 0.65)
+                   + vec3(0.65, 0.82, 1.05) * softbox2 * (1.0 - rough * 0.6)
+                   + vec3(0.45, 0.55, 0.72) * horizon;
+    return mix(env, vec3(dot(env, vec3(0.299, 0.587, 0.114))), rough * 0.45);
+  }
+
+  vec3 aces(vec3 x) {
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+  }
+
   void main() {
     vec3 N = normalize(vNormal);
     vec3 V = normalize(uCameraPos - vWorldPos);
-    vec3 L1 = normalize(vec3(2.8, 4.2, 3.6));
-    vec3 L2 = normalize(vec3(-3.2, 1.8, -2.5));
+    vec3 R = reflect(-V, N);
+    vec3 L1 = normalize(vec3(2.8, 4.4, 3.6));
+    vec3 L2 = normalize(vec3(-3.4, 1.8, -2.5));
+    vec3 L3 = normalize(vec3(0.2, -2.5, 1.8));
     float diff1 = max(dot(N, L1), 0.0);
-    float diff2 = max(dot(N, L2), 0.0) * 0.42;
+    float diff2 = max(dot(N, L2), 0.0) * 0.45;
+    float bounce = max(dot(N, L3), 0.0) * 0.18;
+    float hemi = N.y * 0.5 + 0.5;
+    vec3 hemiAmb = mix(vec3(0.14, 0.13, 0.16), vec3(0.38, 0.44, 0.54), hemi);
+
     vec3 H1 = normalize(L1 + V);
-    float spec = pow(max(dot(N, H1), 0.0), uShininess) * 0.65;
-    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.28;
-    vec3 ambient = uColor * 0.36;
-    vec3 lit = ambient + uColor * (diff1 * 0.85 + diff2) + vec3(1.0) * spec + vec3(0.55, 0.72, 1.0) * fresnel + uGlow;
+    vec3 H2 = normalize(L2 + V);
+    float specPow = mix(uShininess, 18.0, uRoughness * 0.6);
+    float spec1 = pow(max(dot(N, H1), 0.0), specPow) * (1.15 - uRoughness * 0.75);
+    float spec2 = pow(max(dot(N, H2), 0.0), specPow * 0.6) * 0.35;
+    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 4.0);
+
+    vec3 baseDiff = uColor * (1.0 - uMetalness * 0.75);
+    vec3 specTint = mix(vec3(1.0), uColor, uMetalness * 0.85);
+    vec3 envRef = studioEnv(R, uRoughness) * mix(0.08 + fresnel * 0.55, 0.88, uMetalness);
+
+    vec3 lit = baseDiff * (hemiAmb + diff1 * vec3(1.02, 0.99, 0.95) + diff2 * vec3(0.75, 0.86, 1.0) + bounce)
+             + specTint * (spec1 + spec2)
+             + envRef
+             + uGlow;
+    lit = pow(aces(lit), vec3(1.0 / 2.2));
     gl_FragColor = vec4(lit, 1.0);
   }
 `;
@@ -792,6 +1022,8 @@ export function mount3DViewer(container, options = {}) {
   const uColor = gl.getUniformLocation(prog, 'uColor');
   const uGlow = gl.getUniformLocation(prog, 'uGlow');
   const uShininess = gl.getUniformLocation(prog, 'uShininess');
+  const uMetalness = gl.getUniformLocation(prog, 'uMetalness');
+  const uRoughness = gl.getUniformLocation(prog, 'uRoughness');
   const uCameraPos = gl.getUniformLocation(prog, 'uCameraPos');
 
   const gpuParts = parts.map(part => {
@@ -812,15 +1044,18 @@ export function mount3DViewer(container, options = {}) {
 
   const paletteFor = (type) => {
     switch (type) {
-      case 'primary': return { color: primaryRgb, glow: [0, 0, 0] };
-      case 'dark': return { color: [0.13, 0.16, 0.22], glow: [0, 0, 0] };
-      case 'metal': return { color: [0.76, 0.80, 0.86], glow: [0.02, 0.03, 0.05] };
-      case 'light': return { color: [0.94, 0.96, 0.99], glow: [0.03, 0.03, 0.04] };
-      case 'accent': return { color: [0.98, 0.42, 0.14], glow: [0.08, 0.03, 0.0] };
-      case 'screen': return { color: [0.07, 0.11, 0.20], glow: [0.05, 0.12, 0.24] };
-      case 'glow': return { color: [0.85, 0.98, 0.38], glow: [0.22, 0.34, 0.08] };
-      case 'pedestal': return { color: [0.16, 0.21, 0.34], glow: [0.02, 0.04, 0.08] };
-      default: return { color: primaryRgb, glow: [0, 0, 0] };
+      case 'primary': return { color: primaryRgb, glow: [0, 0, 0], metal: 0.14, rough: 0.34 };
+      case 'dark': return { color: [0.09, 0.11, 0.16], glow: [0, 0, 0], metal: 0.18, rough: 0.48 };
+      case 'rubber': return { color: [0.07, 0.08, 0.10], glow: [0, 0, 0], metal: 0.02, rough: 0.82 };
+      case 'metal': return { color: [0.78, 0.82, 0.88], glow: [0.01, 0.02, 0.03], metal: 0.92, rough: 0.16 };
+      case 'light': return { color: [0.92, 0.95, 0.98], glow: [0.01, 0.01, 0.02], metal: 0.08, rough: 0.30 };
+      case 'glass': return { color: [0.76, 0.89, 0.98], glow: [0.03, 0.05, 0.08], metal: 0.22, rough: 0.06 };
+      case 'amber': return { color: [0.56, 0.22, 0.05], glow: [0.02, 0.01, 0.0], metal: 0.22, rough: 0.09 };
+      case 'accent': return { color: [0.96, 0.38, 0.12], glow: [0.04, 0.01, 0.0], metal: 0.16, rough: 0.28 };
+      case 'screen': return { color: [0.04, 0.07, 0.14], glow: [0.04, 0.10, 0.22], metal: 0.32, rough: 0.05 };
+      case 'glow': return { color: [0.80, 0.96, 0.32], glow: [0.22, 0.34, 0.08], metal: 0.10, rough: 0.22 };
+      case 'pedestal': return { color: [0.11, 0.15, 0.24], glow: [0.01, 0.02, 0.05], metal: 0.45, rough: 0.42 };
+      default: return { color: primaryRgb, glow: [0, 0, 0], metal: 0.14, rough: 0.34 };
     }
   };
 
@@ -868,6 +1103,8 @@ export function mount3DViewer(container, options = {}) {
       gl.uniform3fv(uColor, pal.color);
       gl.uniform3fv(uGlow, pal.glow);
       gl.uniform1f(uShininess, part.shininess);
+      gl.uniform1f(uMetalness, pal.metal);
+      gl.uniform1f(uRoughness, pal.rough);
 
       gl.bindBuffer(gl.ARRAY_BUFFER, part.vboPos);
       gl.enableVertexAttribArray(locPos);
