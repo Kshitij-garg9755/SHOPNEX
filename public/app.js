@@ -26,6 +26,46 @@ const state = {
   instantZone: { checked: false, available: true, distanceKm: null, maxKm: 2, etaMins: 12, lat: null, lng: null, hubLabel: 'SHOPNEX Dark Store', hubPincode: '452001' },
 };
 
+function applyFestivalTheme(fest) {
+  const f = fest && fest.festivalId ? fest : { festivalId: 'default' };
+  document.body.dataset.festival = f.festivalId || 'default';
+  if (f.bannerBg) document.documentElement.style.setProperty('--fest-bg', f.bannerBg);
+  if (f.accentColor) document.documentElement.style.setProperty('--fest-accent', f.accentColor);
+  const ribbon = $('#festival-ribbon');
+  const heroTitle = $('.hero-copy h1');
+  const heroSub = $('.hero-copy p');
+  const eyebrow = $('.hero-copy .eyebrow-pill');
+  if (!ribbon) return;
+  if (f.festivalId === 'default') {
+    ribbon.hidden = true;
+    ribbon.innerHTML = '';
+    if (eyebrow) eyebrow.innerHTML = '<span class="live-dot"></span> INTERACTIVE 3D SHOPPING STUDIO';
+    if (heroTitle) heroTitle.innerHTML = 'Spin, inspect &amp; shop in <span>3D.</span>';
+    return;
+  }
+  ribbon.hidden = false;
+  ribbon.style.background = f.bannerBg || '';
+  ribbon.innerHTML = `
+    <div class="festival-ribbon-left">
+      <span class="festival-ribbon-emoji">${escapeHTML(f.emoji || '🎉')}</span>
+      <div>
+        <strong>${escapeHTML(f.title || 'Festival Mega Offer!')}</strong>
+        <small>${escapeHTML(f.subtitle || '')}</small>
+      </div>
+    </div>
+    <div class="festival-ribbon-right">
+      ${f.couponCode ? `<button type="button" class="festival-code-pill" id="copy-fest-code">🎟️ Code: ${escapeHTML(f.couponCode)} (${Number(f.discountPct || 0)}% OFF) · Copy</button>` : ''}
+      <a href="#deals" class="button button-lime" style="min-height:34px;padding:0 13px;font-size:11.5px">Shop Festival Deals →</a>
+    </div>`;
+  $('#copy-fest-code')?.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(f.couponCode); } catch {}
+    showToast(`🎉 Coupon ${f.couponCode} copied! (${f.discountPct}% OFF at checkout)`);
+  });
+  if (eyebrow) eyebrow.innerHTML = `<span class="live-dot"></span> ${escapeHTML(f.badge || f.name || 'FESTIVAL SALE')}`;
+  if (heroTitle) heroTitle.innerHTML = `${escapeHTML(f.title || 'Festival Sale')} <span>3D.</span>`;
+  if (heroSub && f.subtitle) heroSub.textContent = f.subtitle;
+}
+
 const calcShipping = (amount, rows = []) => {
   const fee = Math.max(0, Number(state.paymentConfig?.shippingFee ?? 0));
   const min = Math.max(0, Number(state.paymentConfig?.freeShippingMin ?? 499));
@@ -475,7 +515,7 @@ async function init() {
   $('#supercoin-count').textContent = state.superCoins;
   startCountdown();
   initHero3D();
-  api('/api/payment-config').then(cfg => { state.paymentConfig = cfg; }).catch(() => {});
+  api('/api/payment-config').then(cfg => { state.paymentConfig = cfg; if (cfg?.festival) applyFestivalTheme(cfg.festival); }).catch(() => {});
 
   const savedToken = state.token;
   if (savedToken) {
@@ -1440,8 +1480,14 @@ function changeQuantity(id, delta) {
 
 async function openCheckout(rows, subtotal) {
   try { state.paymentConfig = await api('/api/payment-config'); } catch {}
+  if (state.paymentConfig?.festival) applyFestivalTheme(state.paymentConfig.festival);
+  const activeFest = state.paymentConfig?.festival;
   let couponCode = '';
   let couponDiscount = 0;
+  if (activeFest && activeFest.festivalId !== 'default' && activeFest.autoApply && activeFest.couponCode && Number(activeFest.discountPct) > 0) {
+    couponCode = activeFest.couponCode.toUpperCase();
+    couponDiscount = Math.min(Math.round(subtotal * (Number(activeFest.discountPct) / 100)), Number(activeFest.maxDiscount || 2000));
+  }
   let useCoins = false;
   let useCashWallet = Number(state.user?.walletBalance || 0) > 0;
   let checkoutLat = Number.isFinite(state.instantZone?.lat) ? state.instantZone.lat : null;
@@ -1624,10 +1670,16 @@ async function openCheckout(rows, subtotal) {
   });
   $('#apply-coupon').addEventListener('click', () => {
     const raw = $('#coupon-input').value.trim().toUpperCase();
-    if (raw === 'SHOPNEX10') { couponCode = raw; couponDiscount = Math.min(Math.round(subtotal * 0.1), 1500); showToast('SHOPNEX10 applied! 10% saved ✦'); }
+    const fest = state.paymentConfig?.festival;
+    if (fest && fest.festivalId !== 'default' && fest.couponCode && raw === fest.couponCode.toUpperCase() && Number(fest.discountPct) > 0) {
+      couponCode = raw;
+      couponDiscount = Math.min(Math.round(subtotal * (Number(fest.discountPct) / 100)), Number(fest.maxDiscount || 2000));
+      showToast(`${fest.emoji || '🎉'} ${raw} applied! ${fest.discountPct}% saved!`);
+    }
+    else if (raw === 'SHOPNEX10') { couponCode = raw; couponDiscount = Math.min(Math.round(subtotal * 0.1), 1500); showToast('SHOPNEX10 applied! 10% saved ✦'); }
     else if (raw === 'FLIP3D' && subtotal >= 1500) { couponCode = raw; couponDiscount = 250; showToast('FLIP3D applied! ₹250 saved ✦'); }
     else if (raw === 'WELCOME50' && subtotal >= 500) { couponCode = raw; couponDiscount = 50; showToast('WELCOME50 applied! ₹50 saved ✦'); }
-    else { couponCode = ''; couponDiscount = 0; showToast('Try SHOPNEX10, FLIP3D (min ₹1500), or WELCOME50.'); }
+    else { couponCode = ''; couponDiscount = 0; showToast(fest?.couponCode ? `Try ${fest.couponCode}, SHOPNEX10, or FLIP3D.` : 'Try SHOPNEX10, FLIP3D (min ₹1500), or WELCOME50.'); }
     refreshSummary();
   });
 

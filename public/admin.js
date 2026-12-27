@@ -292,6 +292,7 @@ function renderShell() {
     ['products', '📦', 'All Products & 3D'],
     ['users', '👥', 'Staff & User Accounts'],
     ['orders', '🚚', 'Orders & Fulfillment'],
+    ['festivals', '🎉', 'Festivals & Offers'],
     ['support', '🎧', 'Customer Support'],
     ['reviews', '⭐', 'Reviews Moderation'],
     ['email', '📧', 'Gmail OTP & UPI Setup'],
@@ -366,6 +367,7 @@ async function loadTab() {
     products: ['All Products & 3D Studio', 'Full visibility and control across every seller and platform product.'],
     users: ['Staff & User Accounts', 'Create Seller & Manager IDs/passwords, reset credentials, or manage access.'],
     orders: ['Orders & Fulfillment', 'Inspect every customer order and advance shipping statuses.'],
+    festivals: ['One-Click Festival UI & Offers', 'Switch entire storefront UI/UX theme & live festival discount in 1 click (New Year, Diwali, Holi, Eid, Christmas & more).'],
     support: ['Customer Support Desk', 'View all customer messages & complaints and reply directly as Admin (shared with Managers).'],
     reviews: ['Reviews Moderation', 'Monitor verified buyer reviews across all products.'],
     email: ['Gmail OTP Setup', 'Connect your Gmail App Password so customers receive real 6-digit OTPs in their Gmail inbox.'],
@@ -379,6 +381,7 @@ async function loadTab() {
     else if (state.tab === 'products') await renderProductsTab(content);
     else if (state.tab === 'users') await renderUsersTab(content);
     else if (state.tab === 'orders') await renderOrdersTab(content);
+    else if (state.tab === 'festivals') await renderFestivalsTab(content);
     else if (state.tab === 'support') await renderSupportTab(content);
     else if (state.tab === 'reviews') await renderReviewsTab(content);
     else if (state.tab === 'email') await renderEmailSettingsTab(content);
@@ -1070,6 +1073,105 @@ function openResetPasswordModal(userId, name, email) {
     } catch (err) {
       $('#reset-pw-err').textContent = err.message;
     }
+  });
+}
+
+async function renderFestivalsTab(content) {
+  const data = await api('/api/admin/festival');
+  const active = data.active || {};
+  const presets = data.presets || [];
+  content.innerHTML = `
+    <div class="card" style="margin-bottom:14px;border-left:4px solid ${esc(active.accentColor || '#2874f0')}">
+      <div class="card-body" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+        <div>
+          <span class="pill pill-blue">${esc(active.badge || 'ACTIVE THEME')}</span>
+          <h3 style="margin:6px 0 2px;font-size:16px">${esc(active.emoji || '🛍️')} ${esc(active.title || 'Standard SHOPNEX')}</h3>
+          <div style="font-size:12px;color:var(--muted)">${esc(active.subtitle || '')}</div>
+          ${active.couponCode ? `<div style="margin-top:6px;font-size:12px;font-weight:800;color:#15803d">🎟️ Active Promo: <code>${esc(active.couponCode)}</code> · ${Number(active.discountPct || 0)}% OFF (Max ₹${Number(active.maxDiscount || 0)}) · ${active.autoApply ? 'Auto-Applied at Checkout ✓' : 'Manual Coupon'}</div>` : ''}
+        </div>
+        <a href="/" target="_blank" rel="noopener" class="btn btn-lime btn-sm">Preview Live Storefront ↗</a>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:14px">
+      <div class="card-body">
+        <strong style="font-size:13.5px;display:block;margin-bottom:4px">⚡ One-Click Festival UI/UX &amp; Offer Switcher</strong>
+        <p style="font-size:11.5px;color:var(--muted);margin:0 0 12px">Kisi bhi festival par 1 click karein — poori website ka banner, header color, hero headline, aur checkout discount offer turant live change ho jayega!</p>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px">
+          ${presets.map(p => {
+            const isActive = p.festivalId === active.festivalId;
+            return `<div style="border:${isActive ? `2px solid ${esc(p.accentColor)}` : '1px solid var(--line)'};border-radius:12px;overflow:hidden;background:#fff;display:flex;flex-direction:column">
+              <div style="background:${esc(p.bannerBg)};color:#fff;padding:12px">
+                <div style="font-size:22px;line-height:1">${esc(p.emoji)}</div>
+                <strong style="display:block;font-size:13.5px;margin-top:6px">${esc(p.name)}</strong>
+                <small style="font-size:10.5px;opacity:0.9">${p.couponCode ? `${esc(p.couponCode)} · ${p.discountPct}% OFF (Max ₹${p.maxDiscount})` : 'Classic Blue · No Festival Offer'}</small>
+              </div>
+              <div style="padding:10px;display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:auto">
+                <span class="pill ${isActive ? 'pill-green' : 'pill-dark'}" style="font-size:10px">${isActive ? '✓ LIVE NOW' : 'READY'}</span>
+                <button type="button" class="btn ${isActive ? 'btn-outline' : 'btn-primary'} btn-sm" data-activate-fest="${esc(p.festivalId)}">${isActive ? 'Re-Apply' : '⚡ Activate 1-Click'}</button>
+              </div>
+            </div>`;
+          }).join('')}
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-body">
+        <strong style="font-size:13.5px;display:block;margin-bottom:10px">✏️ Customize Active Festival Text &amp; Offer</strong>
+        <form class="form-stack" id="adm-fest-custom-form">
+          <div class="form-grid">
+            <div class="field"><label>Festival Headline</label><input name="title" value="${esc(active.title || '')}" required /></div>
+            <div class="field"><label>Top Badge Text</label><input name="badge" value="${esc(active.badge || '')}" required /></div>
+          </div>
+          <div class="field"><label>Offer Subtitle</label><input name="subtitle" value="${esc(active.subtitle || '')}" required /></div>
+          <div class="form-grid">
+            <div class="field"><label>Coupon Code</label><input name="couponCode" value="${esc(active.couponCode || '')}" placeholder="e.g. NEWYEAR20" /></div>
+            <div class="field"><label>Discount %</label><input name="discountPct" type="number" min="0" max="75" value="${Number(active.discountPct || 0)}" /></div>
+            <div class="field"><label>Max Discount (₹)</label><input name="maxDiscount" type="number" min="0" max="25000" value="${Number(active.maxDiscount || 0)}" /></div>
+          </div>
+          <label style="display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;cursor:pointer">
+            <input type="checkbox" name="autoApply" ${active.autoApply ? 'checked' : ''} /> Auto-apply this festival discount automatically at Customer Checkout
+          </label>
+          <button type="submit" class="btn btn-primary" style="align-self:flex-start">Save Custom Festival Offer →</button>
+        </form>
+      </div>
+    </div>
+  `;
+
+  $$('[data-activate-fest]', content).forEach(btn => btn.addEventListener('click', async () => {
+    const festivalId = btn.dataset.activateFest;
+    btn.disabled = true;
+    try {
+      const res = await api('/api/admin/festival', { method: 'PUT', body: JSON.stringify({ festivalId }) });
+      showToast(`${res.active.emoji} ${res.active.name} UI/UX & Offer is now LIVE!`);
+      renderFestivalsTab(content);
+    } catch (err) {
+      showToast(err.message);
+      btn.disabled = false;
+    }
+  }));
+
+  $('#adm-fest-custom-form', content)?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(e.currentTarget).entries());
+    try {
+      await api('/api/admin/festival', {
+        method: 'PUT',
+        body: JSON.stringify({
+          festivalId: active.festivalId,
+          title: fd.title,
+          badge: fd.badge,
+          subtitle: fd.subtitle,
+          couponCode: fd.couponCode,
+          discountPct: Number(fd.discountPct || 0),
+          maxDiscount: Number(fd.maxDiscount || 0),
+          autoApply: Boolean(fd.autoApply),
+        }),
+      });
+      showToast('✓ Festival offer updated!');
+      renderFestivalsTab(content);
+    } catch (err) { showToast(err.message); }
   });
 }
 

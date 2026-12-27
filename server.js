@@ -738,6 +738,73 @@ function getInstantHubConfig() {
     maxKm: Number.isFinite(rawMax) ? Math.min(2, Math.max(0.5, Number(rawMax.toFixed(2)))) : 2,
   };
 }
+const FESTIVAL_PRESETS = {
+  default: {
+    festivalId: 'default', name: 'Standard SHOPNEX', emoji: '🛍️', badge: 'STANDARD UI',
+    title: 'Spin, inspect & shop in 3D.', subtitle: 'Classic Flipkart-blue SHOPNEX storefront & standard offers.',
+    couponCode: '', discountPct: 0, maxDiscount: 0, autoApply: false,
+    bannerBg: 'linear-gradient(135deg, #2874f0 0%, #1d4ed8 100%)', accentColor: '#2874f0',
+  },
+  newyear: {
+    festivalId: 'newyear', name: 'Happy New Year', emoji: '🎆', badge: '🎆 NEW YEAR MEGA CELEBRATION',
+    title: 'Happy New Year Sale — 20% OFF!', subtitle: 'Kickstart the New Year with 20% instant off (up to ₹2,000) + Double SuperCoins!',
+    couponCode: 'NEWYEAR20', discountPct: 20, maxDiscount: 2000, autoApply: true,
+    bannerBg: 'linear-gradient(135deg, #0f172a 0%, #312e81 55%, #b45309 100%)', accentColor: '#d97706',
+  },
+  diwali: {
+    festivalId: 'diwali', name: 'Diwali Dhamaka', emoji: '🪔', badge: '🪔 DIWALI LIGHTS & DHAMAKA SALE',
+    title: 'Shubh Diwali — Flat 25% OFF!', subtitle: 'Celebrate Diwali with 25% festive discount (up to ₹2,500) on 3D Tech, Fashion & Gifts.',
+    couponCode: 'DIWALI25', discountPct: 25, maxDiscount: 2500, autoApply: true,
+    bannerBg: 'linear-gradient(135deg, #7c2d12 0%, #b45309 55%, #ea580c 100%)', accentColor: '#ea580c',
+  },
+  holi: {
+    festivalId: 'holi', name: 'Holi Rangotsav', emoji: '🎨', badge: '🎨 HOLI RANGOTSAV FESTIVAL',
+    title: 'Happy Holi — Splash 20% OFF!', subtitle: 'Colors of savings! Enjoy 20% OFF (up to ₹1,500) across all categories.',
+    couponCode: 'HOLI20', discountPct: 20, maxDiscount: 1500, autoApply: true,
+    bannerBg: 'linear-gradient(135deg, #be185d 0%, #7e22ce 50%, #0284c7 100%)', accentColor: '#db2777',
+  },
+  republic: {
+    festivalId: 'republic', name: 'Republic / Freedom Sale', emoji: '🇮🇳', badge: '🇮🇳 GREAT INDIA FREEDOM SALE',
+    title: 'Jai Hind Sale — 15% OFF!', subtitle: 'Proudly celebrate with 15% instant savings (up to ₹1,500) on every order.',
+    couponCode: 'INDIA15', discountPct: 15, maxDiscount: 1500, autoApply: true,
+    bannerBg: 'linear-gradient(135deg, #ea580c 0%, #1e3a8a 52%, #15803d 100%)', accentColor: '#ea580c',
+  },
+  eid: {
+    festivalId: 'eid', name: 'Eid Mubarak Sale', emoji: '🌙', badge: '🌙 EID MUBARAK CRESCENT SALE',
+    title: 'Eid Mubarak — 20% Festive OFF!', subtitle: 'Share joy & gifts with 20% OFF (up to ₹2,000) across fashion, tech & more.',
+    couponCode: 'EID20', discountPct: 20, maxDiscount: 2000, autoApply: true,
+    bannerBg: 'linear-gradient(135deg, #064e3b 0%, #047857 60%, #b45309 100%)', accentColor: '#059669',
+  },
+  christmas: {
+    festivalId: 'christmas', name: 'Christmas Carnival', emoji: '🎄', badge: '🎄 MERRY CHRISTMAS & WINTER FEST',
+    title: 'Christmas Carnival — 20% OFF!', subtitle: 'Unwrap holiday cheer with 20% OFF (up to ₹2,000) on gifts & gadgets.',
+    couponCode: 'XMAS20', discountPct: 20, maxDiscount: 2000, autoApply: true,
+    bannerBg: 'linear-gradient(135deg, #991b1b 0%, #166534 100%)', accentColor: '#dc2626',
+  },
+  rakhi: {
+    festivalId: 'rakhi', name: 'Raksha Bandhan', emoji: '🎀', badge: '🎀 RAKSHA BANDHAN GIFT FEST',
+    title: 'Rakhi Special — 15% OFF Gifts!', subtitle: 'Celebrate sibling love with 15% OFF (up to ₹1,200) on watches, bags & gifts.',
+    couponCode: 'RAKHI15', discountPct: 15, maxDiscount: 1200, autoApply: true,
+    bannerBg: 'linear-gradient(135deg, #9d174d 0%, #6d28d9 100%)', accentColor: '#be185d',
+  },
+  bigsale: {
+    festivalId: 'bigsale', name: 'Big Mega 3D Sale', emoji: '🔥', badge: '🔥 BIG BILLION 3D MEGA SALE',
+    title: 'Mega 3D Drop — Up to 30% OFF!', subtitle: 'Biggest sale of the season: 30% extra off (up to ₹3,000) on everything!',
+    couponCode: 'MEGA30', discountPct: 30, maxDiscount: 3000, autoApply: true,
+    bannerBg: 'linear-gradient(135deg, #1e293b 0%, #2874f0 55%, #f97316 100%)', accentColor: '#f97316',
+  },
+};
+function getFestivalConfig() {
+  const raw = getSetting('festival_config', '');
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      const base = FESTIVAL_PRESETS[parsed.festivalId] || FESTIVAL_PRESETS.default;
+      return { ...base, ...parsed };
+    } catch {}
+  }
+  return { ...FESTIVAL_PRESETS.default };
+}
 function computeOrderShipping(lines, discountedSubtotal) {
   const { shippingFee, freeShippingMin } = getPaymentConfig();
   const explicitLines = lines.filter(l => l.delivery_charge !== null && l.delivery_charge !== undefined);
@@ -1302,7 +1369,19 @@ const canManageAnyProduct = (user) => ['manager', 'admin'].includes(user.role);
 
 function evaluateCoupon(code, subtotal) {
   const clean = String(code || '').trim().toUpperCase();
-  if (!clean) return { code: '', discount: 0 };
+  const fest = getFestivalConfig();
+  const festCode = String(fest.couponCode || '').trim().toUpperCase();
+  if (!clean) {
+    if (fest.festivalId !== 'default' && fest.autoApply && festCode && Number(fest.discountPct) > 0) {
+      const maxD = Number(fest.maxDiscount || 2000);
+      return { code: festCode, discount: Math.min(Math.round(subtotal * (Number(fest.discountPct) / 100)), maxD) };
+    }
+    return { code: '', discount: 0 };
+  }
+  if (fest.festivalId !== 'default' && festCode && clean === festCode && Number(fest.discountPct) > 0) {
+    const maxD = Number(fest.maxDiscount || 2000);
+    return { code: clean, discount: Math.min(Math.round(subtotal * (Number(fest.discountPct) / 100)), maxD) };
+  }
   if (clean === 'SHOPNEX10') return { code: clean, discount: Math.min(Math.round(subtotal * 0.1), 1500) };
   if (clean === 'FLIP3D' && subtotal >= 1500) return { code: clean, discount: 250 };
   if (clean === 'WELCOME50' && subtotal >= 500) return { code: clean, discount: 50 };
@@ -1583,7 +1662,10 @@ async function api(req, res, url) {
   }
 
   if (path === '/api/payment-config' && method === 'GET') {
-    return sendJson(res, 200, { ...getPaymentConfig(), instantHub: getInstantHubConfig(), coinValueInr: 1, maxCoinDiscountPct: 50 });
+    return sendJson(res, 200, { ...getPaymentConfig(), instantHub: getInstantHubConfig(), festival: getFestivalConfig(), coinValueInr: 1, maxCoinDiscountPct: 50 });
+  }
+  if (path === '/api/festival' && method === 'GET') {
+    return sendJson(res, 200, { festival: getFestivalConfig() });
   }
 
   if (path === '/api/instant-check' && method === 'GET') {
@@ -1965,6 +2047,30 @@ async function api(req, res, url) {
       setSetting('allow_otp_preview_explicit', '1');
       const cfg = getSmtpConfig();
       return sendJson(res, 200, { ok: true, configured: cfg.configured });
+    }
+    if (path === '/api/admin/festival' && method === 'GET') {
+      return sendJson(res, 200, { active: getFestivalConfig(), presets: Object.values(FESTIVAL_PRESETS) });
+    }
+    if (path === '/api/admin/festival' && method === 'PUT') {
+      const body = await readBody(req);
+      const pid = text(body.festivalId, 40).toLowerCase();
+      const preset = FESTIVAL_PRESETS[pid] || getFestivalConfig();
+      const isPresetSwitch = Boolean(FESTIVAL_PRESETS[pid]) && body.title === undefined && body.couponCode === undefined;
+      const next = isPresetSwitch
+        ? { ...preset }
+        : {
+            ...preset,
+            festivalId: preset.festivalId,
+            title: body.title !== undefined ? text(body.title, 120) || preset.title : preset.title,
+            subtitle: body.subtitle !== undefined ? text(body.subtitle, 220) || preset.subtitle : preset.subtitle,
+            badge: body.badge !== undefined ? text(body.badge, 80) || preset.badge : preset.badge,
+            couponCode: body.couponCode !== undefined ? text(body.couponCode, 24).toUpperCase() : preset.couponCode,
+            discountPct: body.discountPct !== undefined ? Math.max(0, Math.min(75, Math.round(Number(body.discountPct) || 0))) : preset.discountPct,
+            maxDiscount: body.maxDiscount !== undefined ? Math.max(0, Math.min(25000, Math.round(Number(body.maxDiscount) || 0))) : preset.maxDiscount,
+            autoApply: body.autoApply !== undefined ? Boolean(body.autoApply) : preset.autoApply,
+          };
+      setSetting('festival_config', JSON.stringify(next));
+      return sendJson(res, 200, { ok: true, active: next });
     }
     if (path === '/api/admin/payment-settings' && method === 'GET') {
       return sendJson(res, 200, { ...getPaymentConfig(), instantHub: getInstantHubConfig() });
