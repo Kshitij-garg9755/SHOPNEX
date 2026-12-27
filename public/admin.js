@@ -391,7 +391,10 @@ async function loadTab() {
 }
 
 async function renderOverview(content) {
-  const d = await api('/api/admin/overview');
+  const [d, refData] = await Promise.all([
+    api('/api/admin/overview'),
+    api('/api/referrals/me').catch(() => null),
+  ]);
   const totalUsers = Object.values(d.usersByRole).reduce((a, b) => a + b, 0);
   const staffCount = (d.usersByRole.seller || 0) + (d.usersByRole.manager || 0) + (d.usersByRole.delivery || 0) + (d.usersByRole.admin || 0);
   const maxCatCount = Math.max(1, ...d.categories.map(c => c.products));
@@ -425,9 +428,21 @@ async function renderOverview(content) {
       </div></div>`
     : '';
 
+  const refBanner = refData ? `
+    <div class="card" style="margin-bottom:14px;border-left:4px solid #16a34a;background:#f0fdf4">
+      <div class="card-body" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+        <div>
+          <strong style="font-size:13px;color:#14532d">🎁 Admin / Staff Refer &amp; Earn 20% OFF</strong>
+          <div style="font-size:11.5px;color:#166534;margin-top:2px">Code: <code>${esc(refData.referralCode)}</code> · Link: <code>${esc(`${location.origin}/?ref=${refData.referralCode}`)}</code> · Unused Coupons: <strong>${(refData.availableCoupons || []).length}</strong></div>
+        </div>
+        <button class="btn btn-lime btn-sm" id="adm-copy-ref-btn">📋 Copy Referral Link</button>
+      </div>
+    </div>` : '';
+
   content.innerHTML = `
     ${dbBanner}
     ${pendingBanner}
+    ${refBanner}
     <div class="kpi-grid">
       <div class="kpi-card">
         <small>TOTAL REVENUE (NON-CANCELLED)</small>
@@ -497,6 +512,11 @@ async function renderOverview(content) {
   `;
 
   $('#ov-go-prod')?.addEventListener('click', () => { state.productApprovalFilter = ''; state.tab = 'products'; renderShell(); });
+  $('#adm-copy-ref-btn')?.addEventListener('click', async () => {
+    const shareUrl = `${location.origin}/?ref=${encodeURIComponent(refData?.referralCode || '')}`;
+    try { await navigator.clipboard.writeText(shareUrl); } catch {}
+    showToast('🎁 Admin/Staff Referral Link copied!');
+  });
   $('#ov-review-pending')?.addEventListener('click', () => { state.productApprovalFilter = 'PENDING'; state.tab = 'products'; renderShell(); });
   $('#ov-go-orders')?.addEventListener('click', () => { state.tab = 'orders'; renderShell(); });
   $('#ov-go-support')?.addEventListener('click', (e) => { e.preventDefault(); state.tab = 'support'; renderShell(); });

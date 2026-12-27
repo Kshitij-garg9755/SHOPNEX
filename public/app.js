@@ -2402,8 +2402,9 @@ function openAccount() {
   const user = state.user;
   const isDelivery = user.role === 'delivery';
   const isStaff = ['seller', 'manager', 'admin', 'delivery'].includes(user.role);
-  showOverlay(`<aside class="panel" role="dialog" aria-modal="true" aria-label="Your account"><div class="panel-head"><h2>My Account</h2><button class="close-button" aria-label="Close">×</button></div><div class="panel-body"><div style="display:flex;align-items:center;gap:12px;padding:9px 0 16px;border-bottom:1px solid var(--line)">${userAvatarHTML(user, 48)}<div style="min-width:0"><strong style="font-size:13.5px;display:block">${escapeHTML(user.name)}</strong><div style="font-size:11px;color:var(--muted);margin-top:2px;word-break:break-all">${escapeHTML(user.email)} · ${roleNames[user.role]}</div>${user.phone ? `<div style="font-size:11px;color:var(--blue);margin-top:2px;font-weight:700">📞 ${escapeHTML(user.phone)}</div>` : ''}</div></div><div style="display:grid;gap:10px;padding-top:16px">${user.role === 'admin' ? '<a class="button button-lime" href="/admin" style="justify-content:space-between">🛡️ Open Dedicated Admin Panel <span>↗</span></a>' : ''}<button class="button button-lime" id="account-my-orders" style="justify-content:space-between">🛍️ My Orders &amp; Live Tracking <span>→</span></button>${isDelivery ? `<button class="button button-outline" id="account-orders" style="justify-content:space-between">🚚 Delivery Orders &amp; Live Location <span>→</span></button>` : ''}<button class="button button-outline" id="account-support" style="justify-content:space-between">${['manager', 'admin'].includes(user.role) ? '🎧 Customer Support Inbox' : '🎧 Customer Support (Admin & Manager)'} <span>→</span></button><button class="button button-outline" id="account-edit-profile" style="justify-content:space-between">✏️ Edit Profile (Photo, Name, Gmail, Address) <span>→</span></button>${isStaff ? `<button class="button button-outline" id="account-dashboard" style="justify-content:space-between">${isDelivery ? '🚚 Open Delivery Partner Hub' : '🎛️ Open Studio Workspace'} <span>→</span></button>` : ''}<button class="button button-outline" id="sign-out" style="justify-content:space-between;color:#c62828">Sign Out <span>↗</span></button></div></div></aside>`, false);
+  showOverlay(`<aside class="panel" role="dialog" aria-modal="true" aria-label="Your account"><div class="panel-head"><h2>My Account</h2><button class="close-button" aria-label="Close">×</button></div><div class="panel-body"><div style="display:flex;align-items:center;gap:12px;padding:9px 0 16px;border-bottom:1px solid var(--line)">${userAvatarHTML(user, 48)}<div style="min-width:0"><strong style="font-size:13.5px;display:block">${escapeHTML(user.name)}</strong><div style="font-size:11px;color:var(--muted);margin-top:2px;word-break:break-all">${escapeHTML(user.email)} · ${roleNames[user.role]}</div>${user.phone ? `<div style="font-size:11px;color:var(--blue);margin-top:2px;font-weight:700">📞 ${escapeHTML(user.phone)}</div>` : ''}</div></div><div style="display:grid;gap:10px;padding-top:16px">${user.role === 'admin' ? '<a class="button button-lime" href="/admin" style="justify-content:space-between">🛡️ Open Dedicated Admin Panel <span>↗</span></a>' : ''}<button class="button button-lime" id="account-my-orders" style="justify-content:space-between">🛍️ My Orders &amp; Live Tracking <span>→</span></button><button class="button button-outline" id="account-refer" style="justify-content:space-between;border-color:#22c55e;color:#15803d;font-weight:800">🎁 Refer &amp; Earn 20% OFF <span>→</span></button>${isDelivery ? `<button class="button button-outline" id="account-orders" style="justify-content:space-between">🚚 Delivery Orders &amp; Live Location <span>→</span></button>` : ''}<button class="button button-outline" id="account-support" style="justify-content:space-between">${['manager', 'admin'].includes(user.role) ? '🎧 Customer Support Inbox' : '🎧 Customer Support (Admin & Manager)'} <span>→</span></button><button class="button button-outline" id="account-edit-profile" style="justify-content:space-between">✏️ Edit Profile (Photo, Name, Gmail, Address) <span>→</span></button>${isStaff ? `<button class="button button-outline" id="account-dashboard" style="justify-content:space-between">${isDelivery ? '🚚 Open Delivery Partner Hub' : '🎛️ Open Studio Workspace'} <span>→</span></button>` : ''}<button class="button button-outline" id="sign-out" style="justify-content:space-between;color:#c62828">Sign Out <span>↗</span></button></div></div></aside>`, false);
   $('#account-my-orders').addEventListener('click', () => openDashboard(myOrdersTab()));
+  $('#account-refer')?.addEventListener('click', () => openDashboard('refer'));
   $('#account-orders')?.addEventListener('click', () => openDashboard('orders'));
   $('#account-support')?.addEventListener('click', () => openDashboard('support'));
   $('#account-edit-profile').addEventListener('click', () => openDashboard('account'));
@@ -2989,17 +2990,17 @@ async function openDashboard(tab = 'overview') {
   const isDelivery = user.role === 'delivery';
   const staff = ['seller', 'manager', 'admin', 'delivery'].includes(user.role);
   const allowed = isDelivery
-    ? ['overview', 'orders', 'my-orders', 'wallet', 'support', 'account']
+    ? ['overview', 'orders', 'my-orders', 'wallet', 'refer', 'support', 'account']
     : user.role === 'admin'
-      ? ['overview', 'products', 'orders', 'my-orders', 'wallet', 'support', 'people', 'account']
+      ? ['overview', 'products', 'orders', 'my-orders', 'wallet', 'refer', 'support', 'people', 'account']
       : user.role === 'manager'
-        ? ['overview', 'products', 'orders', 'my-orders', 'wallet', 'support', 'account']
+        ? ['overview', 'products', 'orders', 'my-orders', 'wallet', 'refer', 'support', 'account']
         : user.role === 'seller'
-          ? ['overview', 'products', 'orders', 'my-orders', 'wallet', 'support', 'account']
-          : ['orders', 'wallet', 'support', 'account'];
+          ? ['overview', 'products', 'orders', 'my-orders', 'wallet', 'refer', 'support', 'account']
+          : ['orders', 'wallet', 'refer', 'support', 'account'];
   if (!allowed.includes(tab)) tab = allowed[0];
 
-  showOverlay(`<section class="modal wide" role="dialog" aria-modal="true" aria-label="SHOPNEX workspace"><div class="modal-head"><div><div class="modal-kicker">${isDelivery ? 'DELIVERY PARTNER HUB' : staff ? 'SHOPNEX WORKSPACE' : 'MY ACCOUNT'}</div><h2>${staff ? `${roleNames[user.role]} Studio` : 'Orders, Wallet, Support & Profile'}</h2></div><button class="close-button" aria-label="Close">×</button></div><div class="dashboard"><aside class="dash-sidebar"><div class="dash-user">${userAvatarHTML(user, 42)}<div style="min-width:0"><strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHTML(user.name)}</strong><small>${roleNames[user.role]}</small></div></div><nav class="dash-nav">${allowed.map(view => `<button data-dash-tab="${view}" class="${view === tab ? 'active' : ''}">${view === 'overview' ? '◈ Overview' : view === 'products' ? '▦ Products' : view === 'my-orders' ? '🛍️ My Purchases' : view === 'orders' ? (isDelivery ? '🚚 Deliveries' : (staff ? '📦 Store Orders' : '📦 Orders')) : view === 'wallet' ? '💳 My Wallet' : view === 'support' ? '🎧 Support' : view === 'people' ? '♙ People' : '👤 Profile'}</button>`).join('')}</nav></aside><div class="dash-content" id="dash-content"><div class="dash-empty">Loading workspace...</div></div></div></section>`, true);
+  showOverlay(`<section class="modal wide" role="dialog" aria-modal="true" aria-label="SHOPNEX workspace"><div class="modal-head"><div><div class="modal-kicker">${isDelivery ? 'DELIVERY PARTNER HUB' : staff ? 'SHOPNEX WORKSPACE' : 'MY ACCOUNT'}</div><h2>${staff ? `${roleNames[user.role]} Studio` : 'Orders, Wallet, Support & Profile'}</h2></div><button class="close-button" aria-label="Close">×</button></div><div class="dashboard"><aside class="dash-sidebar"><div class="dash-user">${userAvatarHTML(user, 42)}<div style="min-width:0"><strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHTML(user.name)}</strong><small>${roleNames[user.role]}</small></div></div><nav class="dash-nav">${allowed.map(view => `<button data-dash-tab="${view}" class="${view === tab ? 'active' : ''}">${view === 'overview' ? '◈ Overview' : view === 'products' ? '▦ Products' : view === 'my-orders' ? '🛍️ My Purchases' : view === 'orders' ? (isDelivery ? '🚚 Deliveries' : (staff ? '📦 Store Orders' : '📦 Orders')) : view === 'wallet' ? '💳 My Wallet' : view === 'refer' ? '🎁 Refer & Earn' : view === 'support' ? '🎧 Support' : view === 'people' ? '♙ People' : '👤 Profile'}</button>`).join('')}</nav></aside><div class="dash-content" id="dash-content"><div class="dash-empty">Loading workspace...</div></div></div></section>`, true);
   $$('[data-dash-tab]').forEach(button => button.addEventListener('click', () => openDashboard(button.dataset.dashTab)));
   const content = $('#dash-content');
 
@@ -3544,6 +3545,39 @@ async function openDashboard(tab = 'overview') {
           if (activeTicketId) await renderThread();
         } catch {}
       }, 4500);
+    } else if (tab === 'refer') {
+      const refData = await api('/api/referrals/me');
+      const shareUrl = `${location.origin}/?ref=${encodeURIComponent(refData.referralCode)}`;
+      const refs = refData.referrals || [];
+      content.innerHTML = `
+        <div class="dash-toolbar">
+          <div>
+            <h3>🎁 Refer &amp; Earn 20% OFF Coupon</h3>
+            <p class="dash-subtitle" style="margin:3px 0 0">Apne friend ko invite karein — jab wo aapke link se <strong>naya account create karega</strong>, tabhi aapko <strong>20% OFF</strong> single-use coupon milega.</p>
+          </div>
+          <span class="status-pill" style="background:#dcfce7;color:#166534">${(refData.availableCoupons || []).length} Unused Coupon(s)</span>
+        </div>
+        <div class="refer-card" style="margin-bottom:14px">
+          <div class="refer-copy">
+            <div style="font-size:11px;font-weight:800;color:#14532d">YOUR REFERRAL CODE: <code>${escapeHTML(refData.referralCode)}</code></div>
+            <div class="refer-link-row" style="margin-top:8px">
+              <code>${escapeHTML(shareUrl)}</code>
+              <button type="button" class="button button-blue" id="dash-copy-ref" style="min-height:34px;padding:0 12px;font-size:11.5px">📋 Copy Link</button>
+              <a class="button button-lime" href="https://wa.me/?text=${encodeURIComponent(`SHOPNEX par 3D shopping try karo! Mere link se naya account banao: ${shareUrl}`)}" target="_blank" rel="noopener" style="min-height:34px;padding:0 12px;font-size:11.5px">💬 WhatsApp</a>
+            </div>
+          </div>
+        </div>
+        <h4 style="margin:0 0 8px;font-size:13px">Your Referral Rewards (${refs.length})</h4>
+        ${refs.length ? `<div class="dash-table-wrap"><table class="dash-table"><thead><tr><th>Friend</th><th>Coupon Code</th><th>Discount</th><th>Status</th><th>Action</th></tr></thead><tbody>${refs.map(r => `<tr><td><strong>${escapeHTML(r.friend_name || 'Friend')}</strong></td><td><code>${escapeHTML(r.coupon_code)}</code></td><td>${Number(r.discount_pct || 20)}% OFF (Max ₹${Number(r.max_discount || 2000)})</td><td><span class="status-pill" style="background:${r.is_used ? '#f1f5f9;color:#64748b' : '#dcfce7;color:#166534'}">${r.is_used ? 'USED' : 'READY TO USE'}</span></td><td>${r.is_used ? '—' : `<button type="button" class="danger-link" data-dash-copy-c="${escapeHTML(r.coupon_code)}">Copy Code</button>`}</td></tr>`).join('')}</tbody></table></div>` : '<div class="dash-empty">Abhi tak kisi ne aapke referral link se naya account nahi banaya hai. Link share karein!</div>'}
+      `;
+      $('#dash-copy-ref')?.addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(shareUrl); } catch {}
+        showToast('🎁 Referral link copied!');
+      });
+      $$('[data-dash-copy-c]', content).forEach(b => b.addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(b.dataset.dashCopyC); } catch {}
+        showToast(`🎟️ Coupon ${b.dataset.dashCopyC} copied! Checkout par apply karein.`);
+      }));
     } else if (tab === 'people') {
       const result = await api('/api/users');
       content.innerHTML = `<h3>People &amp; Access</h3><p class="dash-subtitle">Assign customer, seller, or manager roles.</p><div class="dash-table-wrap"><table class="dash-table"><thead><tr><th>Name</th><th>Email</th><th>Joined</th><th>Role</th><th>Status</th></tr></thead><tbody>${result.users.map(person => `<tr><td><strong>${escapeHTML(person.name)}</strong></td><td>${escapeHTML(person.email)}</td><td>${formatDate(person.created_at)}</td><td>${person.role === 'admin' ? 'Admin' : `<select data-user-role="${person.id}"><option value="customer" ${person.role === 'customer' ? 'selected' : ''}>Customer</option><option value="seller" ${person.role === 'seller' ? 'selected' : ''}>Seller</option><option value="manager" ${person.role === 'manager' ? 'selected' : ''}>Manager</option></select>`}</td><td><span class="status-pill">ACTIVE</span></td></tr>`).join('')}</tbody></table></div>`;
