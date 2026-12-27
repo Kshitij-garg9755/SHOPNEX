@@ -1,4 +1,4 @@
-import { mount3DViewer, MODEL_3D_GROUPS } from '/engine3d.js?v=20261227-3dpro';
+import { mount3DViewer, MODEL_3D_GROUPS } from '/engine3d.js?v=20261227-3dreal';
 import { renderQrSvg } from '/qr.js';
 import { mountRealMap } from '/realmap.js?v=20261220-osm';
 
