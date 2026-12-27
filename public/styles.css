@@ -180,6 +180,44 @@ a { color: inherit; text-decoration: none; }
 .notif-item strong { display: block; font-size: 12.5px; color: var(--ink); }
 .notif-item p { margin: 3px 0 4px; font-size: 11.5px; color: #475569; line-height: 1.45; }
 .notif-item small { font-size: 10px; color: var(--muted); }
+
+/* Instant Delivery & Medical Section */
+.instant-med-section {
+  margin-top: 18px;
+  background: linear-gradient(135deg, #ecfdf5 0%, #f0f9ff 100%);
+  border: 1px solid #a7f3d0;
+  border-radius: 16px;
+  padding: 16px 18px;
+}
+.instant-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.instant-head h2 { margin: 0; font: 800 18px var(--display); color: #064e3b; letter-spacing: -0.4px; }
+.instant-head small { font-size: 11.5px; color: #047857; }
+.instant-bolt {
+  width: 38px; height: 38px; border-radius: 11px; flex: none;
+  background: linear-gradient(135deg, #059669, #0284c7); color: #fff;
+  display: grid; place-items: center; font-size: 18px;
+  box-shadow: 0 6px 16px rgba(5, 150, 105, 0.25);
+}
+.instant-banner-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.instant-pill {
+  display: inline-flex; align-items: center; gap: 3px;
+  background: #dcfce7; color: #166534; border: 1px solid #86efac;
+  padding: 2px 7px; border-radius: 999px; font-size: 9.5px; font-weight: 800;
+}
+.rx-pill {
+  display: inline-flex; align-items: center; gap: 3px;
+  background: #fef3c7; color: #92400e; border: 1px solid #fcd34d;
+  padding: 2px 7px; border-radius: 999px; font-size: 9.5px; font-weight: 800;
+}
+.card-instant-pill {
+  position: absolute; bottom: 9px; left: 9px; z-index: 2;
+  background: rgba(5, 150, 105, 0.94); color: #fff;
+  font-size: 9.5px; font-weight: 800; padding: 3px 8px; border-radius: 999px;
+  box-shadow: 0 4px 10px rgba(5, 150, 105, 0.28);
+}
 .icon-action, .cart-button { display: flex; align-items: center; gap: 7px; border: 0; background: none; padding: 5px 0; cursor: pointer; text-align: left; }
 .action-icon, .wishlist-icon {
   height: 33px; width: 33px; border: 1px solid var(--line); border-radius: 50%;

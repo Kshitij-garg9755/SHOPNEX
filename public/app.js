@@ -1,4 +1,4 @@
-import { mount3DViewer, MODEL_3D_GROUPS } from '/engine3d.js?v=20261220-gallery';
+import { mount3DViewer, MODEL_3D_GROUPS } from '/engine3d.js?v=20261227-medical';
 import { renderQrSvg } from '/qr.js';
 import { mountRealMap } from '/realmap.js?v=20261220-osm';
 
@@ -13,7 +13,7 @@ const state = {
   category: '',
   query: '',
   sort: 'featured',
-  filters: { maxPrice: 85000, minRating: 0, minDiscount: 0, assuredOnly: false, inStockOnly: false },
+  filters: { maxPrice: 85000, minRating: 0, minDiscount: 0, assuredOnly: false, inStockOnly: false, instantOnly: false },
   cart: JSON.parse(localStorage.getItem('shopnex-cart') || '{}'),
   wishlist: new Set(JSON.parse(localStorage.getItem('shopnex-wishlist') || '[]')),
   compare: new Set(JSON.parse(localStorage.getItem('shopnex-compare') || '[]')),
@@ -85,11 +85,11 @@ const formatDate = (value) => {
 const escapeHTML = (value = '') => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 const categoryIcons = {
   'Mobiles & Tech': '📱', Electronics: '🎧', Fashion: '👟', Beauty: '🫧',
-  'Home & Living': '🪴', 'Books & Media': '📚', Sports: '🏃', Toys: '🧩',
+  'Home & Living': '🪴', 'Books & Media': '📚', Sports: '🏃', Toys: '🧩', 'Medical & Pharmacy': '💊',
 };
 const categoryColors = {
   'Mobiles & Tech': '#e8f0ff', Electronics: '#eef0ff', Fashion: '#fff0e8',
-  Beauty: '#eaf8f1', 'Home & Living': '#edf7e7', 'Books & Media': '#fff4d9',
+  Beauty: '#eaf8f1', 'Home & Living': '#edf7e7', 'Books & Media': '#fff4d9', 'Medical & Pharmacy': '#e6faf3',
 };
 const roleNames = { customer: 'Customer', seller: 'Seller', manager: 'Manager', delivery: 'Delivery Partner', admin: 'Admin' };
 
@@ -498,6 +498,7 @@ async function loadProducts() {
     renderNavigation();
     renderCategories();
     renderFilterCategories();
+    renderInstantMedicalStrip();
     renderFlashDeals();
     renderProducts();
   } catch (error) {
@@ -510,14 +511,27 @@ function renderNavigation() {
   const entries = ['All finds', ...state.categories];
   $('#nav-categories').innerHTML = entries.map(name => {
     const value = name === 'All finds' ? '' : name;
-    return `<button class="${state.category === value ? 'active' : ''}" data-category="${escapeHTML(value)}">${escapeHTML(name)}</button>`;
-  }).join('');
-  $$('#nav-categories button').forEach(button => button.addEventListener('click', () => selectCategory(button.dataset.category)));
+    return `<button class="${state.category === value && !state.filters.instantOnly ? 'active' : ''}" data-category="${escapeHTML(value)}">${escapeHTML(name)}</button>`;
+  }).join('') + `<button class="${state.filters.instantOnly ? 'active' : ''}" id="nav-instant-btn" style="color:#b45309;font-weight:800">⚡ 15-Min Instant</button>`;
+  $$('#nav-categories button[data-category]').forEach(button => button.addEventListener('click', () => {
+    state.filters.instantOnly = false;
+    const cb = $('#filter-instant');
+    if (cb) cb.checked = false;
+    selectCategory(button.dataset.category);
+  }));
+  $('#nav-instant-btn')?.addEventListener('click', () => {
+    state.filters.instantOnly = !state.filters.instantOnly;
+    const cb = $('#filter-instant');
+    if (cb) cb.checked = state.filters.instantOnly;
+    renderNavigation();
+    renderProducts();
+    $('#deals')?.scrollIntoView({ behavior: 'smooth' });
+  });
 }
 
 function renderCategories() {
-  const list = state.categories.length ? state.categories : ['Mobiles & Tech', 'Electronics', 'Fashion', 'Beauty', 'Home & Living'];
-  $('#category-tiles').innerHTML = list.slice(0, 5).map((name, index) => {
+  const list = state.categories.length ? state.categories : ['Mobiles & Tech', 'Electronics', 'Fashion', 'Beauty', 'Home & Living', 'Medical & Pharmacy'];
+  $('#category-tiles').innerHTML = list.slice(0, 6).map((name, index) => {
     const count = [...state.catalog.values()].filter(product => product.category === name).length;
     return `<button class="category-tile" style="--tile-bg:${categoryColors[name] || ['#eef0ff','#fff0e8','#edf8ef','#fff3dc'][index % 4]}" data-category="${escapeHTML(name)}">
       <span><strong>${escapeHTML(name)}</strong><small>${count ? `${count} 3D items` : 'Explore'}</small></span><span class="tile-arrow">↗</span><span class="tile-emoji" aria-hidden="true">${categoryIcons[name] || '✳'}</span>
@@ -559,6 +573,33 @@ function renderFlashDeals() {
   $$('[data-flash-view]', rail).forEach(btn => btn.addEventListener('click', () => openProduct(Number(btn.dataset.flashView))));
 }
 
+function renderInstantMedicalStrip() {
+  const rail = $('#instant-rail');
+  if (!rail) return;
+  const items = [...state.catalog.values()]
+    .filter(p => p.is_instant || p.category === 'Medical & Pharmacy')
+    .sort((a, b) => (b.category === 'Medical & Pharmacy' ? 1 : 0) - (a.category === 'Medical & Pharmacy' ? 1 : 0) || (a.instant_mins || 15) - (b.instant_mins || 15))
+    .slice(0, 4);
+  if (!items.length) {
+    rail.innerHTML = '<div style="font-size:12px;color:#065f46;padding:12px">Add Instant or Medical products in Admin/Seller Studio to show here.</div>';
+    return;
+  }
+  rail.innerHTML = items.map(p => `
+    <button class="flash-card" data-inst-view="${p.id}">
+      <img src="${escapeHTML(p.image)}" alt="${escapeHTML(p.title)}" referrerpolicy="no-referrer" />
+      <div class="flash-card-body">
+        <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:3px">
+          <span class="instant-pill">⚡ ${Number(p.instant_mins || 15)} MIN</span>
+          ${p.requires_rx ? '<span class="rx-pill">℞ Rx</span>' : ''}
+        </div>
+        <strong>${escapeHTML(p.title)}</strong>
+        <div class="flash-card-price"><b>${money(p.price)}</b><span>${p.mrp > p.price ? `${Math.round((1 - p.price / p.mrp) * 100)}% off` : 'EXPRESS'}</span></div>
+        <span class="flash-card-tag">${escapeHTML(p.category === 'Medical & Pharmacy' ? '💊 Pharmacy · 3D Ready' : '⚡ Instant · 3D Ready')}</span>
+      </div>
+    </button>`).join('');
+  $$('[data-inst-view]', rail).forEach(btn => btn.addEventListener('click', () => openProduct(Number(btn.dataset.instView))));
+}
+
 function visibleProducts() {
   let list = [...state.products].filter(p => {
     const off = p.mrp > 0 ? Math.round((1 - p.price / p.mrp) * 100) : 0;
@@ -567,6 +608,7 @@ function visibleProducts() {
     if (off < state.filters.minDiscount) return false;
     if (state.filters.assuredOnly && !p.assured) return false;
     if (state.filters.inStockOnly && p.stock <= 0) return false;
+    if (state.filters.instantOnly && !p.is_instant) return false;
     return true;
   });
   if (state.sort === 'price-low') list.sort((a, b) => a.price - b.price);
@@ -585,6 +627,7 @@ function renderActiveChips() {
   if (state.filters.minDiscount > 0) chips.push({ label: `${state.filters.minDiscount}%+ off`, clear: () => { state.filters.minDiscount = 0; $$('input[name="discount-filter"]')[0].checked = true; renderProducts(); } });
   if (state.filters.assuredOnly) chips.push({ label: 's-Assured', clear: () => { state.filters.assuredOnly = false; $('#filter-assured').checked = false; renderProducts(); } });
   if (state.filters.inStockOnly) chips.push({ label: 'In Stock', clear: () => { state.filters.inStockOnly = false; $('#filter-instock').checked = false; renderProducts(); } });
+  if (state.filters.instantOnly) chips.push({ label: '⚡ 15-Min Instant', clear: () => { state.filters.instantOnly = false; const cb = $('#filter-instant'); if (cb) cb.checked = false; renderNavigation(); renderProducts(); } });
 
   const container = $('#active-chips');
   container.innerHTML = chips.map((c, idx) => `<button class="active-chip" data-chip-idx="${idx}">${escapeHTML(c.label)} ✕</button>`).join('');
@@ -597,14 +640,17 @@ function productCard(product) {
   return `<article class="product-card" data-tilt-card>
     <div class="product-image-wrap" data-view-product="${product.id}">
       <img src="${escapeHTML(product.image)}" alt="${escapeHTML(product.title)}" referrerpolicy="no-referrer" loading="lazy" />
-      ${product.badge ? `<span class="product-badge">${escapeHTML(product.badge)}</span>` : ''}
+      ${product.is_instant ? `<span class="card-instant-pill">⚡ ${Number(product.instant_mins || 15)} MIN</span>` : (product.badge ? `<span class="product-badge">${escapeHTML(product.badge)}</span>` : '')}
       <span class="card-3d-pill" data-view-3d="${product.id}">◈ 3D VIEW</span>
     </div>
     <button class="wish-button ${state.wishlist.has(product.id) ? 'active' : ''}" data-wish="${product.id}" aria-label="${state.wishlist.has(product.id) ? 'Remove from' : 'Add to'} wishlist">${state.wishlist.has(product.id) ? '♥' : '♡'}</button>
     <div class="product-info">
       <div class="product-top-meta">
         <span class="product-category">${escapeHTML(product.brand || product.category)}</span>
-        ${product.assured ? '<span class="assured-mini">s-Assured</span>' : ''}
+        <div style="display:flex;gap:4px;align-items:center">
+          ${product.requires_rx ? '<span class="rx-pill">℞ Rx</span>' : ''}
+          ${product.assured ? '<span class="assured-mini">s-Assured</span>' : ''}
+        </div>
       </div>
       <h3 data-view-product="${product.id}" title="${escapeHTML(product.title)}">${escapeHTML(product.title)}</h3>
       <div class="product-rating"><span>★ ${Number(product.rating).toFixed(1)}</span> (${Number(product.reviews).toLocaleString('en-IN')})</div>
@@ -668,7 +714,7 @@ function selectCategory(category) {
 function resetFilters() {
   state.category = '';
   state.query = '';
-  state.filters = { maxPrice: 85000, minRating: 0, minDiscount: 0, assuredOnly: false, inStockOnly: false };
+  state.filters = { maxPrice: 85000, minRating: 0, minDiscount: 0, assuredOnly: false, inStockOnly: false, instantOnly: false };
   $('#search-input').value = '';
   $('#filter-price-range').value = 85000;
   $('#filter-price-value').textContent = 'Any price';
@@ -676,6 +722,8 @@ function resetFilters() {
   $$('input[name="discount-filter"]')[0].checked = true;
   $('#filter-assured').checked = false;
   $('#filter-instock').checked = false;
+  const finst = $('#filter-instant');
+  if (finst) finst.checked = false;
   loadProducts();
 }
 
@@ -938,6 +986,8 @@ async function openProduct(id, initialMode = 'photo') {
 
         <div class="detail-info-col">
           <div class="detail-brand-row">
+            ${product.is_instant ? `<span class="instant-pill">⚡ ${Number(product.instant_mins || 15)}-Min Instant</span>` : ''}
+            ${product.requires_rx ? '<span class="rx-pill">℞ Prescription Required</span>' : ''}
             ${product.assured ? '<span class="assured-mini">🛡 SHOPNEX s-Assured</span>' : ''}
             ${product.badge ? `<span class="status-pill">${escapeHTML(product.badge)}</span>` : ''}
             <span class="product-rating"><span>★ ${Number(product.rating).toFixed(1)}</span> ${Number(product.reviews).toLocaleString('en-IN')} Ratings &amp; Reviews</span>
@@ -1295,6 +1345,10 @@ async function openCheckout(rows, subtotal) {
   let checkoutLat = null;
   let checkoutLng = null;
   let checkoutGpsLabel = '';
+  let prescriptionImg = '';
+  const needsRx = rows.some(r => Boolean(r.product.requires_rx));
+  const allInstant = rows.length > 0 && rows.every(r => Boolean(r.product.is_instant));
+  const instantEta = allInstant ? Math.max(...rows.map(r => Number(r.product.instant_mins || 15))) : 0;
   const coinsBal = Math.max(0, Number(state.user?.superCoins ?? state.superCoins ?? 0));
   const cashWalletBal = Math.max(0, Number(state.user?.walletBalance ?? 0));
 
@@ -1314,6 +1368,16 @@ async function openCheckout(rows, subtotal) {
     <div class="modal-head"><div><div class="modal-kicker">SECURE CHECKOUT &amp; WALLET</div><h2>Delivery Address &amp; Payment</h2></div><button class="close-button" aria-label="Close">×</button></div>
     <div class="modal-body">
       <form class="form-stack" id="checkout-form">
+        ${allInstant ? `<div style="padding:9px 12px;border-radius:10px;background:#ecfdf5;border:1px solid #6ee7b7;font-size:12px;color:#065f46;font-weight:700">⚡ 15-Min Instant Hyperlocal Dispatch Active — Estimated delivery in ~${instantEta} mins!</div>` : ''}
+        ${needsRx ? `
+          <div style="padding:11px 13px;border-radius:10px;background:#fff1f2;border:1px solid #fda4af">
+            <div style="font-size:12px;font-weight:800;color:#be123c;margin-bottom:4px">℞ Doctor Prescription Required (Medical Safety)</div>
+            <div style="font-size:11px;color:#881337;margin-bottom:8px">Is order me Rx medicine hai — apna valid prescription photo upload karein:</div>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              <input type="file" id="checkout-rx-file" accept="image/*" style="font-size:11px" />
+              <span id="checkout-rx-status" style="font-size:11px;font-weight:700;color:#be123c">No prescription uploaded</span>
+            </div>
+          </div>` : ''}
         <div class="form-grid">
           <div class="form-field"><label for="ship-name">Full name</label><input id="ship-name" name="name" required maxlength="100" value="${escapeHTML(state.user?.name || '')}" /></div>
           <div class="form-field"><label for="ship-phone">Mobile number</label><input id="ship-phone" name="phone" type="tel" required maxlength="30" placeholder="10-digit mobile" value="${escapeHTML(state.user?.phone || '')}" /></div>
@@ -1444,6 +1508,18 @@ async function openCheckout(rows, subtotal) {
     );
   });
 
+  $('#checkout-rx-file')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const st = $('#checkout-rx-status');
+    try {
+      prescriptionImg = await compressProductPhotoFile(file);
+      if (st) { st.textContent = '✓ Prescription attached'; st.style.color = '#15803d'; }
+      showToast('℞ Prescription attached!');
+    } catch (err) {
+      if (st) { st.textContent = err.message; st.style.color = '#dc2626'; }
+    }
+  });
   $('#apply-coupon').addEventListener('click', () => {
     const raw = $('#coupon-input').value.trim().toUpperCase();
     if (raw === 'SHOPNEX10') { couponCode = raw; couponDiscount = Math.min(Math.round(subtotal * 0.1), 1500); showToast('SHOPNEX10 applied! 10% saved ✦'); }
@@ -1468,6 +1544,7 @@ async function openCheckout(rows, subtotal) {
         couponCode,
         redeemCoins: t.coinsUsed,
         useWallet: t.walletUsed,
+        ...(prescriptionImg ? { prescriptionImg } : {}),
         ...(Number.isFinite(checkoutLat) && Number.isFinite(checkoutLng) ? { customerLat: checkoutLat, customerLng: checkoutLng, customerLocLabel: checkoutGpsLabel } : {}),
         items: rows.map(row => ({ id: row.product.id, quantity: row.quantity })),
       }),
@@ -1488,6 +1565,10 @@ async function openCheckout(rows, subtotal) {
     event.preventDefault();
     const errEl = $('#checkout-error');
     errEl.textContent = '';
+    if (needsRx && !prescriptionImg) {
+      errEl.textContent = '℞ Please upload your doctor prescription photo before placing an Rx medicine order.';
+      return;
+    }
     const formData = Object.fromEntries(new FormData(event.currentTarget).entries());
     const address = { name: formData.name, phone: formData.phone, line1: formData.line1, city: formData.city, state: formData.state, pincode: formData.pincode };
     const totals = calcTotals();
@@ -2540,6 +2621,8 @@ function orderRowsHTML(orders, user, forceCustomerView = false) {
           <div>
             <strong>Order #${order.id}</strong>
             <span class="status-pill" style="margin-left:6px">${escapeHTML(order.status)}</span>
+            ${order.delivery_mode === 'INSTANT' ? '<span class="instant-pill" style="margin-left:4px">⚡ 15-MIN INSTANT</span>' : ''}
+            ${order.prescription_img ? '<span class="rx-pill" style="margin-left:4px">℞ Rx Verified</span>' : ''}
             ${isPool ? '<span class="status-pill" style="margin-left:4px;background:#fff3e0;color:#b45309">OPEN PICKUP</span>' : ''}
             ${hasReturn ? `<span class="status-pill" style="margin-left:4px;background:#ede9fe;color:#5b21b6">🔁 REVERSE PICKUP · ${escapeHTML(order.return_status.replace(/_/g, ' '))}</span>` : ''}
           </div>
@@ -2625,7 +2708,11 @@ function orderRowsHTML(orders, user, forceCustomerView = false) {
       const canReturn = order.status === 'DELIVERED' && !order.return_status && (!Number.isFinite(refTime) || Date.now() - refTime <= 7 * 86400000);
       return `<div class="order-card">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-          <strong>Order #${order.id} · ${formatDate(order.created_at)}</strong>
+          <div>
+            <strong>Order #${order.id} · ${formatDate(order.created_at)}</strong>
+            ${order.delivery_mode === 'INSTANT' ? '<span class="instant-pill" style="margin-left:6px">⚡ 15-MIN INSTANT</span>' : ''}
+            ${order.prescription_img ? '<span class="rx-pill" style="margin-left:4px">℞ Rx Attached</span>' : ''}
+          </div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             <span class="status-pill">${escapeHTML(order.payment_method || 'COD')}${order.payment_status === 'PAID' ? ' · PAID ✓' : order.payment_status === 'PENDING_VERIFICATION' ? ' · ⏳ VERIFYING UTR' : order.payment_status === 'FAILED' ? ' · ✕ FAILED' : ''}</span>
             <strong>${money(order.total)}</strong>
@@ -3373,7 +3460,7 @@ function openProductForm(product = null) {
   const isSellerUser = state.user?.role === 'seller';
   const existingImgs = Array.isArray(product?.images) && product.images.length ? product.images : (product?.image ? [product.image] : []);
   const slotVals = [0, 1, 2, 3, 4].map(i => existingImgs[i] || '');
-  showOverlay(`<section class="modal" role="dialog" aria-modal="true" aria-label="${editing ? 'Edit' : 'Add'} product"><div class="modal-head"><div><div class="modal-kicker">3D CATALOG STUDIO</div><h2>${editing ? 'Edit Product' : 'Add New 3D Product'}</h2></div><button class="close-button" aria-label="Close">×</button></div><div class="modal-body">${isSellerUser ? '<div style="margin-bottom:12px;padding:9px 12px;border-radius:8px;background:#fffbeb;border:1px solid #fcd34d;font-size:11.5px;color:#92400e">⏳ <strong>Admin Verification:</strong> Product add ya edit karne par pehle Admin ko dikhega — Admin verify karke live list karega.</div>' : ''}<form class="form-stack" id="product-form"><div class="form-grid"><div class="form-field"><label for="prod-title">Product name</label><input id="prod-title" name="title" required maxlength="120" value="${escapeHTML(product?.title || '')}" /></div><div class="form-field"><label for="prod-brand">Brand</label><input id="prod-brand" name="brand" maxlength="60" value="${escapeHTML(product?.brand || 'SHOPNEX')}" /></div></div><div class="form-field"><label for="prod-description">Description</label><textarea id="prod-description" name="description" required maxlength="1200">${escapeHTML(product?.description || '')}</textarea></div><div class="form-grid"><div class="form-field"><label for="prod-category">Category</label><select id="prod-category" name="category" required>${['Mobiles & Tech','Electronics','Fashion','Beauty','Home & Living','Books & Media','Sports'].map(category => `<option ${product?.category === category ? 'selected' : ''}>${category}</option>`).join('')}</select></div><div class="form-field"><label for="prod-model3d">3D Model Geometry (Last Slide in Product)</label><select id="prod-model3d" name="model3d">${renderModel3dOptions(product?.model3d || 'tshirt')}</select></div></div><div class="form-grid"><div class="form-field"><label for="prod-price">Price (₹)</label><input id="prod-price" name="price" type="number" min="0" step="1" required value="${product?.price ?? ''}" /></div><div class="form-field"><label for="prod-mrp">MRP (₹)</label><input id="prod-mrp" name="mrp" type="number" min="0" step="1" required value="${product?.mrp ?? ''}" /></div></div><div class="form-grid"><div class="form-field"><label for="prod-stock">Stock</label><input id="prod-stock" name="stock" type="number" min="0" step="1" required value="${product?.stock ?? 10}" /></div><div class="form-field"><label for="prod-badge">Badge</label><input id="prod-badge" name="badge" maxlength="30" value="${escapeHTML(product?.badge || '')}" placeholder="NEW, BESTSELLER..." /></div></div><div class="form-field"><label>Product Real Photos (1 Required + Up to 4 More — Paste URL or Upload Photo)</label><div class="img-slots-wrap">${slotVals.map((val, idx) => `<div class="img-slot-row"><img class="img-slot-thumb" data-slot-preview="${idx}" src="${escapeHTML(val || '/favicon.svg?v=20261219-logo3')}" alt="" /><input name="imgSlot${idx}" data-slot-input="${idx}" ${idx === 0 ? 'required' : ''} value="${escapeHTML(val)}" placeholder="${idx === 0 ? 'Photo 1 (Main Real Photo URL or Upload)...' : `Photo ${idx + 1} (Optional URL or Upload)...`}" /><input type="file" accept="image/*" hidden data-slot-file="${idx}" /><button type="button" class="img-slot-upload" data-slot-pick="${idx}">📷 Upload</button></div>`).join('')}</div></div><div class="form-error" id="product-error"></div><button class="button button-lime full-button" type="submit">${isSellerUser ? (editing ? 'Save & Send for Admin Review' : 'Submit for Admin Approval') : (editing ? 'Save Changes' : 'Publish 3D Product')} →</button></form></div></section>`, true);
+  showOverlay(`<section class="modal" role="dialog" aria-modal="true" aria-label="${editing ? 'Edit' : 'Add'} product"><div class="modal-head"><div><div class="modal-kicker">3D CATALOG STUDIO</div><h2>${editing ? 'Edit Product' : 'Add New 3D Product'}</h2></div><button class="close-button" aria-label="Close">×</button></div><div class="modal-body">${isSellerUser ? '<div style="margin-bottom:12px;padding:9px 12px;border-radius:8px;background:#fffbeb;border:1px solid #fcd34d;font-size:11.5px;color:#92400e">⏳ <strong>Admin Verification:</strong> Product add ya edit karne par pehle Admin ko dikhega — Admin verify karke live list karega.</div>' : ''}<form class="form-stack" id="product-form"><div class="form-grid"><div class="form-field"><label for="prod-title">Product name</label><input id="prod-title" name="title" required maxlength="120" value="${escapeHTML(product?.title || '')}" /></div><div class="form-field"><label for="prod-brand">Brand</label><input id="prod-brand" name="brand" maxlength="60" value="${escapeHTML(product?.brand || 'SHOPNEX')}" /></div></div><div class="form-field"><label for="prod-description">Description</label><textarea id="prod-description" name="description" required maxlength="1200">${escapeHTML(product?.description || '')}</textarea></div><div class="form-grid"><div class="form-field"><label for="prod-category">Category</label><select id="prod-category" name="category" required>${['Mobiles & Tech','Electronics','Fashion','Beauty','Home & Living','Books & Media','Sports','Medical & Pharmacy'].map(category => `<option ${product?.category === category ? 'selected' : ''}>${category}</option>`).join('')}</select></div><div class="form-field"><label for="prod-model3d">3D Model Geometry (Last Slide in Product)</label><select name="model3d" id="prod-model3d">${renderModel3dOptions(product?.model3d || 'tshirt')}</select></div></div><div class="form-grid"><div class="form-field"><label for="prod-price">Price (₹)</label><input id="prod-price" name="price" type="number" min="0" step="1" required value="${product?.price ?? ''}" /></div><div class="form-field"><label for="prod-mrp">MRP (₹)</label><input id="prod-mrp" name="mrp" type="number" min="0" step="1" required value="${product?.mrp ?? ''}" /></div></div><div class="form-grid"><div class="form-field"><label for="prod-stock">Stock</label><input id="prod-stock" name="stock" type="number" min="0" step="1" required value="${product?.stock ?? 10}" /></div><div class="form-field"><label for="prod-badge">Badge</label><input id="prod-badge" name="badge" maxlength="30" value="${escapeHTML(product?.badge || '')}" placeholder="NEW, BESTSELLER..." /></div></div><div class="form-grid"><label style="display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;cursor:pointer"><input type="checkbox" name="isInstant" ${product?.is_instant ? 'checked' : ''} /> ⚡ 15-Min Instant Delivery</label><label style="display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;cursor:pointer"><input type="checkbox" name="requiresRx" ${product?.requires_rx ? 'checked' : ''} /> ℞ Requires Rx Prescription</label></div><div class="form-field"><label for="prod-inst-mins">Instant ETA (Minutes)</label><input id="prod-inst-mins" name="instantMins" type="number" min="5" max="60" value="${Number(product?.instant_mins || 15)}" /></div><div class="form-field"><label>Product Real Photos (1 Required + Up to 4 More — Paste URL or Upload Photo)</label><div class="img-slots-wrap">${slotVals.map((val, idx) => `<div class="img-slot-row"><img class="img-slot-thumb" data-slot-preview="${idx}" src="${escapeHTML(val || '/favicon.svg?v=20261219-logo3')}" alt="" /><input name="imgSlot${idx}" data-slot-input="${idx}" ${idx === 0 ? 'required' : ''} value="${escapeHTML(val)}" placeholder="${idx === 0 ? 'Photo 1 (Main Real Photo URL or Upload)...' : `Photo ${idx + 1} (Optional URL or Upload)...`}" /><input type="file" accept="image/*" hidden data-slot-file="${idx}" /><button type="button" class="img-slot-upload" data-slot-pick="${idx}">📷 Upload</button></div>`).join('')}</div></div><div class="form-error" id="product-error"></div><button class="button button-lime full-button" type="submit">${isSellerUser ? (editing ? 'Save & Send for Admin Review' : 'Submit for Admin Approval') : (editing ? 'Save Changes' : 'Publish 3D Product')} →</button></form></div></section>`, true);
   $$('[data-slot-input]').forEach(inp => inp.addEventListener('input', () => {
     const idx = inp.dataset.slotInput;
     const prev = $(`[data-slot-preview="${idx}"]`);
@@ -3396,7 +3483,7 @@ function openProductForm(product = null) {
     event.preventDefault(); const button = $('#product-form button[type="submit"]'); button.disabled = true;
     const fd = Object.fromEntries(new FormData(event.currentTarget).entries());
     const images = [0, 1, 2, 3, 4].map(i => (fd[`imgSlot${i}`] || '').trim()).filter(Boolean);
-    const body = { ...fd, images, image: images[0] || '', price: Number(fd.price), mrp: Number(fd.mrp), stock: Number(fd.stock) };
+    const body = { ...fd, images, image: images[0] || '', price: Number(fd.price), mrp: Number(fd.mrp), stock: Number(fd.stock), isInstant: Boolean(fd.isInstant), requiresRx: Boolean(fd.requiresRx), instantMins: Number(fd.instantMins || 15) };
     try {
       const res = await api(editing ? `/api/products/${product.id}` : '/api/products', { method: editing ? 'PUT' : 'POST', body: JSON.stringify(body) });
       showToast(res.approvalStatus === 'PENDING' ? '⏳ Product submitted for Admin approval!' : (editing ? 'Product updated.' : 'Product is live with 3D view!')); openDashboard('products'); loadProducts();
@@ -3568,6 +3655,22 @@ function bindStaticEvents() {
   $$('input[name="discount-filter"]').forEach(r => r.addEventListener('change', () => { state.filters.minDiscount = Number(r.value); renderProducts(); }));
   $('#filter-assured')?.addEventListener('change', (e) => { state.filters.assuredOnly = e.target.checked; renderProducts(); });
   $('#filter-instock')?.addEventListener('change', (e) => { state.filters.inStockOnly = e.target.checked; renderProducts(); });
+  $('#filter-instant')?.addEventListener('change', (e) => { state.filters.instantOnly = e.target.checked; renderNavigation(); renderProducts(); });
+  $('#btn-filter-instant')?.addEventListener('click', () => {
+    state.filters.instantOnly = true;
+    const cb = $('#filter-instant');
+    if (cb) cb.checked = true;
+    renderNavigation();
+    renderProducts();
+    $('#deals')?.scrollIntoView({ behavior: 'smooth' });
+  });
+  $('#btn-open-medical')?.addEventListener('click', () => {
+    state.filters.instantOnly = false;
+    const cb = $('#filter-instant');
+    if (cb) cb.checked = false;
+    selectCategory('Medical & Pharmacy');
+    $('#deals')?.scrollIntoView({ behavior: 'smooth' });
+  });
 
   $('#newsletter-form').addEventListener('submit', event => { event.preventDefault(); event.currentTarget.reset(); showToast('Subscribed to Big 3D Drop alerts ✦'); });
   initShoppingAssistant();

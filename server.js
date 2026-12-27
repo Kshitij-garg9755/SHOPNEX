@@ -300,6 +300,9 @@ addColumnIfMissing('products', 'delivery_charge', 'REAL');
 addColumnIfMissing('products', 'approval_status', "TEXT NOT NULL DEFAULT 'APPROVED'");
 addColumnIfMissing('products', 'review_note', "TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('products', 'images_json', "TEXT NOT NULL DEFAULT '[]'");
+addColumnIfMissing('products', 'is_instant', 'INTEGER NOT NULL DEFAULT 0');
+addColumnIfMissing('products', 'instant_mins', 'INTEGER NOT NULL DEFAULT 15');
+addColumnIfMissing('products', 'requires_rx', 'INTEGER NOT NULL DEFAULT 0');
 addColumnIfMissing('orders', 'discount', 'REAL NOT NULL DEFAULT 0');
 addColumnIfMissing('orders', 'coupon_code', "TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('orders', 'external_ref', "TEXT NOT NULL DEFAULT ''");
@@ -334,6 +337,8 @@ addColumnIfMissing('orders', 'refunded_by', "TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('orders', 'cust_gps_shared', 'INTEGER NOT NULL DEFAULT 0');
 addColumnIfMissing('orders', 'cust_loc_updated_at', "TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('orders', 'cust_loc_label', "TEXT NOT NULL DEFAULT ''");
+addColumnIfMissing('orders', 'delivery_mode', "TEXT NOT NULL DEFAULT 'STANDARD'");
+addColumnIfMissing('orders', 'prescription_img', "TEXT NOT NULL DEFAULT ''");
 
 // Upgrade users table CHECK constraint if an existing DB lacks 'delivery' role
 const usersSchemaSql = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get()?.sql || '';
@@ -531,12 +536,52 @@ const seedProducts = [
     highlights: ['1.43" 60Hz Always-On AMOLED', 'Dual-Band GPS + Bluetooth Calling', '100+ Watch Faces & 120 Sports Modes', 'IP68 & 5ATM Water Resistant'],
     specs: [['Display', '1.43" AMOLED (466x466)'], ['Calling', 'Single-Chip BT 5.3 Calling'], ['Battery', '10 Days Typical Use'], ['Strap Width', '22 mm Interchangeable'], ['Warranty', '1 Year']],
   },
+  {
+    title: 'Dolo 650 & Pain Relief First-Aid Pack',
+    brand: 'SHOPNEX MedCare',
+    description: 'Rapid fever & headache relief tablets pack (Strip of 15) with soothing balm for instant home medical care. Delivered in 12 minutes.',
+    price: 79, mrp: 110, category: 'Medical & Pharmacy', rating: 4.9, reviews: 2140, stock: 80,
+    photo: 'photo-1584308666744-24d5c474f2ae', badge: '⚡ 12 MIN', model3d: 'medicine', assured: 1, is_instant: 1, instant_mins: 12, requires_rx: 0,
+    colors: [{ name: 'Clinical Blue', hex: '#0ea5e9' }, { name: 'Med Green', hex: '#10b981' }],
+    highlights: ['Fast 12-Minute Express Medical Delivery', 'Sealed Pharmacy Batch · Verified Expiry', 'Fever, Body Ache & Cold Relief', 'Tamper-Proof Hygienic Packaging'],
+    specs: [['Delivery Speed', '12 Mins Instant'], ['Pack Size', '15 Tablets + Relief Balm'], ['Prescription', 'OTC · Not Required'], ['Storage', 'Cool Dry Place']],
+  },
+  {
+    title: 'Digital Pulse Oximeter & Thermometer Kit',
+    brand: 'MedCore Pro',
+    description: 'Clinically calibrated fingertip SpO2 blood oxygen monitor + fast-read digital fever thermometer with OLED display.',
+    price: 899, mrp: 1599, category: 'Medical & Pharmacy', rating: 4.8, reviews: 760, stock: 40,
+    photo: 'photo-1631549916768-4119b2e5f926', badge: '⚡ 15 MIN', model3d: 'firstaid', assured: 1, is_instant: 1, instant_mins: 15, requires_rx: 0,
+    colors: [{ name: 'Clinical White', hex: '#e2e8f0' }, { name: 'Med Blue', hex: '#2874f0' }],
+    highlights: ['15-Min Instant Home Delivery', 'Dual-Color OLED SpO2 + Pulse Rate', '10-Second Waterproof Thermometer', 'Includes Batteries & Carry Pouch'],
+    specs: [['Delivery Speed', '15 Mins Instant'], ['Accuracy', '±2% SpO2 Clinical Grade'], ['Prescription', 'Not Required'], ['Warranty', '1 Year']],
+  },
+  {
+    title: 'Antiseptic & Sterile Bandage Emergency Kit',
+    brand: 'SafeCare Plus',
+    description: 'Complete emergency first-aid kit with antiseptic liquid, cotton gauze, waterproof bandages, medical tape & burn relief gel.',
+    price: 249, mrp: 399, category: 'Medical & Pharmacy', rating: 4.8, reviews: 980, stock: 65,
+    photo: 'photo-1603398938378-e54eab446dde', badge: '⚡ 10 MIN', model3d: 'firstaid', assured: 1, is_instant: 1, instant_mins: 10, requires_rx: 0,
+    colors: [{ name: 'First-Aid Red', hex: '#ef4444' }, { name: 'Med Green', hex: '#16a34a' }],
+    highlights: ['10-Min Emergency Doorstep Delivery', '32-Piece Home & Travel First-Aid Kit', 'Sterile Cotton, Antiseptic & Burn Gel', 'Compact Waterproof Medical Box'],
+    specs: [['Delivery Speed', '10 Mins Instant'], ['Contents', '32 Sterile Medical Items'], ['Prescription', 'Not Required'], ['Shelf Life', '24 Months']],
+  },
+  {
+    title: 'NeuroBion Forte & Vitamin D3 Rx Immunity Pack',
+    brand: 'MedLife Pharmacy',
+    description: 'Pharmacist-verified Vitamin B-Complex + D3 60K immunity & nerve support pack. Quick doctor prescription (Rx) check at checkout.',
+    price: 349, mrp: 499, category: 'Medical & Pharmacy', rating: 4.7, reviews: 530, stock: 50,
+    photo: 'photo-1587854692152-cbe660dbde88', badge: '℞ Rx · 15 MIN', model3d: 'medicine', assured: 1, is_instant: 1, instant_mins: 15, requires_rx: 1,
+    colors: [{ name: 'Med Green', hex: '#10b981' }, { name: 'Pharma Blue', hex: '#0284c7' }],
+    highlights: ['15-Min Pharmacy Express Delivery', 'Pharmacist Rx Verification Included', 'Vitamin B12 + D3 60,000 IU Combo', '100% Authentic Sealed Pharmacy Stock'],
+    specs: [['Delivery Speed', '15 Mins Instant'], ['Prescription', 'Rx Upload Required'], ['Form', 'Tablets + Softgels'], ['Storage', 'Below 25°C']],
+  },
 ];
 
 const findProd = db.prepare('SELECT id FROM products WHERE title=?');
-const insertProd = db.prepare(`INSERT INTO products(seller_id,title,brand,description,price,mrp,category,rating,reviews,stock,image,badge,model3d,colors_json,specs_json,highlights_json,assured)
-  VALUES(NULL,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
-const enrichProd = db.prepare(`UPDATE products SET brand=?,model3d=?,colors_json=?,specs_json=?,highlights_json=?,assured=? WHERE id=?`);
+const insertProd = db.prepare(`INSERT INTO products(seller_id,title,brand,description,price,mrp,category,rating,reviews,stock,image,badge,model3d,colors_json,specs_json,highlights_json,assured,is_instant,instant_mins,requires_rx)
+  VALUES(NULL,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+const enrichProd = db.prepare(`UPDATE products SET brand=?,model3d=?,colors_json=?,specs_json=?,highlights_json=?,assured=?,is_instant=?,instant_mins=?,requires_rx=? WHERE id=?`);
 
 for (const p of seedProducts) {
   const existing = findProd.get(p.title);
@@ -544,10 +589,13 @@ for (const p of seedProducts) {
   const colorsJson = JSON.stringify(p.colors);
   const specsJson = JSON.stringify(p.specs);
   const highlightsJson = JSON.stringify(p.highlights);
+  const isInst = p.is_instant ? 1 : 0;
+  const instMins = Number(p.instant_mins || 15);
+  const reqRx = p.requires_rx ? 1 : 0;
   if (!existing) {
-    insertProd.run(p.title, p.brand, p.description, p.price, p.mrp, p.category, p.rating, p.reviews, p.stock, img, p.badge, p.model3d, colorsJson, specsJson, highlightsJson, p.assured);
+    insertProd.run(p.title, p.brand, p.description, p.price, p.mrp, p.category, p.rating, p.reviews, p.stock, img, p.badge, p.model3d, colorsJson, specsJson, highlightsJson, p.assured, isInst, instMins, reqRx);
   } else {
-    enrichProd.run(p.brand, p.model3d, colorsJson, specsJson, highlightsJson, p.assured, existing.id);
+    enrichProd.run(p.brand, p.model3d, colorsJson, specsJson, highlightsJson, p.assured, isInst, instMins, reqRx, existing.id);
   }
 }
 
@@ -1086,6 +1134,8 @@ const inferModel3d = (category = '', title = '') => {
   if (t.includes('speaker') || t.includes('soundbar') || t.includes('woofer')) return 'speaker';
   if (t.includes('backpack') || t.includes('rucksack') || t.includes('bag')) return 'backpack';
   if (t.includes('lamp') || t.includes('light') || t.includes('bulb')) return 'lamp';
+  if (t.includes('firstaid') || t.includes('first-aid') || t.includes('first aid') || t.includes('oximeter') || t.includes('thermometer') || t.includes('bandage') || t.includes('antiseptic') || t.includes('bp monitor')) return 'firstaid';
+  if (t.includes('medicine') || t.includes('tablet') || t.includes('capsule') || t.includes('syrup') || t.includes('pharma') || t.includes('medical') || t.includes('vitamin') || t.includes('dolo') || t.includes('inhaler')) return 'medicine';
   if (t.includes('perfume') || t.includes('fragrance') || t.includes('cologne') || t.includes('deo')) return 'perfume';
   if (t.includes('bottle') || t.includes('flask') || t.includes('thermos') || t.includes('sipper')) return 'bottle';
   if (t.includes('chair') || t.includes('sofa') || t.includes('stool')) return 'chair';
@@ -1121,6 +1171,10 @@ const productFields = (body) => {
   const rawDc = body.deliveryCharge !== undefined ? body.deliveryCharge : body.delivery_charge;
   const delivery_charge = (rawDc === '' || rawDc === null || rawDc === undefined) ? null : Number(rawDc);
   const images = normalizeProductImages(body);
+  const is_instant = (body.isInstant === true || body.isInstant === 'true' || body.isInstant === 'on' || Number(body.is_instant) === 1) ? 1 : 0;
+  const rawMins = Number(body.instantMins ?? body.instant_mins ?? 15);
+  const instant_mins = Number.isFinite(rawMins) && rawMins >= 5 && rawMins <= 90 ? Math.round(rawMins) : 15;
+  const requires_rx = (body.requiresRx === true || body.requiresRx === 'true' || body.requiresRx === 'on' || Number(body.requires_rx) === 1) ? 1 : 0;
   return {
     title: text(body.title, 120),
     brand: text(body.brand, 60) || 'SHOPNEX',
@@ -1136,6 +1190,9 @@ const productFields = (body) => {
     assured: body.assured === false ? 0 : 1,
     flipkart_url: text(body.flipkartUrl ?? body.flipkart_url, 700),
     delivery_charge,
+    is_instant,
+    instant_mins,
+    requires_rx,
   };
 };
 function validHttpUrl(value) {
@@ -1165,6 +1222,9 @@ const productRow = (row) => {
     stock: Number(row.stock),
     reviews: Number(row.reviews),
     assured: Boolean(row.assured ?? 1),
+    is_instant: Boolean(row.is_instant),
+    instant_mins: Number(row.instant_mins ?? 15),
+    requires_rx: Boolean(row.requires_rx),
     approval_status: row.approval_status || 'APPROVED',
     review_note: row.review_note || '',
     delivery_charge: row.delivery_charge === null || row.delivery_charge === undefined || row.delivery_charge === '' ? null : Number(row.delivery_charge),
@@ -1461,9 +1521,10 @@ async function api(req, res, url) {
   if (path === '/api/products' && method === 'GET') {
     const term = text(url.searchParams.get('q') || '', 90);
     const category = text(url.searchParams.get('category') || '', 60);
-    const rows = db.prepare(`SELECT id,title,brand,description,price,mrp,category,rating,reviews,stock,image,images_json,badge,model3d,colors_json,specs_json,highlights_json,assured,flipkart_url,delivery_charge,approval_status,review_note
-      FROM products WHERE is_active=1 AND COALESCE(approval_status,'APPROVED')='APPROVED' AND (?='' OR category=?) AND (?='' OR title LIKE ? OR description LIKE ? OR category LIKE ? OR brand LIKE ?)
-      ORDER BY created_at DESC,id`).all(category, category, term, `%${term}%`, `%${term}%`, `%${term}%`, `%${term}%`);
+    const instantOnly = url.searchParams.get('instant') === '1' ? 1 : 0;
+    const rows = db.prepare(`SELECT id,title,brand,description,price,mrp,category,rating,reviews,stock,image,images_json,badge,model3d,colors_json,specs_json,highlights_json,assured,is_instant,instant_mins,requires_rx,flipkart_url,delivery_charge,approval_status,review_note
+      FROM products WHERE is_active=1 AND COALESCE(approval_status,'APPROVED')='APPROVED' AND (?=0 OR COALESCE(is_instant,0)=1) AND (?='' OR category=?) AND (?='' OR title LIKE ? OR description LIKE ? OR category LIKE ? OR brand LIKE ?)
+      ORDER BY created_at DESC,id`).all(instantOnly, category, category, term, `%${term}%`, `%${term}%`, `%${term}%`, `%${term}%`);
     return sendJson(res, 200, {
       products: rows.map(productRow),
       categories: [...new Set(db.prepare("SELECT category FROM products WHERE is_active=1 AND COALESCE(approval_status,'APPROVED')='APPROVED' ORDER BY category").all().map(x => x.category))],
@@ -1473,7 +1534,7 @@ async function api(req, res, url) {
   const singleProductMatch = path.match(/^\/api\/products\/(\d+)$/);
   if (singleProductMatch && method === 'GET') {
     const id = Number(singleProductMatch[1]);
-    const row = db.prepare(`SELECT id,title,brand,description,price,mrp,category,rating,reviews,stock,image,images_json,badge,model3d,colors_json,specs_json,highlights_json,assured,flipkart_url,delivery_charge,approval_status,review_note
+    const row = db.prepare(`SELECT id,title,brand,description,price,mrp,category,rating,reviews,stock,image,images_json,badge,model3d,colors_json,specs_json,highlights_json,assured,is_instant,instant_mins,requires_rx,flipkart_url,delivery_charge,approval_status,review_note
       FROM products WHERE id=? AND is_active=1 AND COALESCE(approval_status,'APPROVED')='APPROVED'`).get(id);
     if (!row) return fail(res, 404, 'Product not found.');
     const reviews = db.prepare('SELECT id,user_name,rating,title,comment,verified_purchase,created_at FROM reviews WHERE product_id=? ORDER BY created_at DESC LIMIT 30').all(id);
@@ -2208,11 +2269,19 @@ async function api(req, res, url) {
       db.exec('BEGIN IMMEDIATE');
       const lines = [];
       for (const [id, quantity] of quantities) {
-        const p = db.prepare('SELECT id,seller_id,title,image,price,stock,delivery_charge FROM products WHERE id=? AND is_active=1').get(id);
+        const p = db.prepare('SELECT id,seller_id,title,image,price,stock,delivery_charge,is_instant,instant_mins,requires_rx FROM products WHERE id=? AND is_active=1').get(id);
         if (!p) throw Object.assign(new Error('A product in your cart is no longer available.'), { status: 409 });
         if (quantity > p.stock) throw Object.assign(new Error(`${p.title} has only ${p.stock} left.`), { status: 409 });
         lines.push({ ...p, quantity });
       }
+      const needsRx = lines.some(l => Number(l.requires_rx) === 1);
+      const prescriptionImg = cleanImageStr(body.prescriptionImg || body.prescription_img || '');
+      if (needsRx && !validProductImage(prescriptionImg)) {
+        throw Object.assign(new Error('One or more medical items require a valid Doctor Prescription (Rx) photo upload.'), { status: 400 });
+      }
+      const allInstant = lines.length > 0 && lines.every(l => Number(l.is_instant) === 1);
+      const deliveryMode = (allInstant || String(body.deliveryMode || '').toUpperCase() === 'INSTANT') && allInstant ? 'INSTANT' : 'STANDARD';
+      const initialEtaMins = deliveryMode === 'INSTANT' ? Math.max(10, ...lines.map(l => Number(l.instant_mins || 15))) : 45;
       const subtotal = lines.reduce((sum, item) => sum + Number(item.price) * item.quantity, 0);
       const coupon = evaluateCoupon(body.couponCode, subtotal);
       const discountedSubtotal = Math.max(0, subtotal - coupon.discount);
@@ -2262,8 +2331,8 @@ async function api(req, res, url) {
       const destLngVal = hasRealCustGps ? Number(rawCustLng.toFixed(6)) : c.destLng;
       const custLocLabel = hasRealCustGps ? (text(body.customerLocLabel, 120) || 'Customer Live GPS at Checkout') : '';
       const nowIso = new Date().toISOString();
-      const order = db.prepare(`INSERT INTO orders(user_id,status,subtotal,shipping,total,discount,coupon_code,coins_used,coins_discount,wallet_used,payment_method,payment_ref,payment_status,address_json,dp_lat,dp_lng,dp_location_label,dp_eta_mins,dp_updated_at,dest_lat,dest_lng,cust_gps_shared,cust_loc_updated_at,cust_loc_label)
-        VALUES(?,'CONFIRMED',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(user.id, subtotal, shipping, total, coupon.discount + coinsDiscount, coupon.code, coinsUsed, coinsDiscount, walletUsed, paymentMethod, finalPaymentRef, paymentStatus, JSON.stringify(cleanAddress), c.hubLat, c.hubLng, c.hubLabel, 45, nowIso, destLatVal, destLngVal, hasRealCustGps ? 1 : 0, hasRealCustGps ? nowIso : '', custLocLabel);
+      const order = db.prepare(`INSERT INTO orders(user_id,status,subtotal,shipping,total,discount,coupon_code,coins_used,coins_discount,wallet_used,payment_method,payment_ref,payment_status,delivery_mode,prescription_img,address_json,dp_lat,dp_lng,dp_location_label,dp_eta_mins,dp_updated_at,dest_lat,dest_lng,cust_gps_shared,cust_loc_updated_at,cust_loc_label)
+        VALUES(?,'CONFIRMED',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(user.id, subtotal, shipping, total, coupon.discount + coinsDiscount, coupon.code, coinsUsed, coinsDiscount, walletUsed, paymentMethod, finalPaymentRef, paymentStatus, deliveryMode, prescriptionImg, JSON.stringify(cleanAddress), c.hubLat, c.hubLng, deliveryMode === 'INSTANT' ? `⚡ Instant ${initialEtaMins}-Min Dispatch · ${c.hubLabel}` : c.hubLabel, initialEtaMins, nowIso, destLatVal, destLngVal, hasRealCustGps ? 1 : 0, hasRealCustGps ? nowIso : '', custLocLabel);
       const orderId = Number(order.lastInsertRowid);
       const insertItem = db.prepare('INSERT INTO order_items(order_id,product_id,title,image,price,quantity) VALUES(?,?,?,?,?,?)');
       const updateStock = db.prepare('UPDATE products SET stock=stock-? WHERE id=?');
@@ -2281,15 +2350,24 @@ async function api(req, res, url) {
         });
       }
       const updatedCoins = Number(db.prepare('SELECT super_coins FROM users WHERE id=?').get(user.id)?.super_coins ?? 0);
-      recordTrackingEvent({ orderId, status: 'CONFIRMED', label: `Order Confirmed · ${c.hubLabel}`, lat: c.hubLat, lng: c.hubLng, etaMins: 45, updatedBy: 'System' });
+      recordTrackingEvent({ orderId, status: 'CONFIRMED', label: deliveryMode === 'INSTANT' ? `⚡ Instant ${initialEtaMins}-Min Order Confirmed · ${c.hubLabel}` : `Order Confirmed · ${c.hubLabel}`, lat: c.hubLat, lng: c.hubLng, etaMins: initialEtaMins, updatedBy: 'System' });
       const itemSummaryNotif = lines.map(i => `${i.title} ×${i.quantity}`).join(', ');
       notifyRoles(['admin', 'manager'], {
         orderId,
         type: 'ORDER',
-        title: `🛒 New Order #${orderId} · ₹${Math.round(total)}`,
+        title: deliveryMode === 'INSTANT' ? `⚡ INSTANT ${initialEtaMins}m Order #${orderId} · ₹${Math.round(total)}` : `🛒 New Order #${orderId} · ₹${Math.round(total)}`,
         message: `${cleanAddress.name} ordered ${itemSummaryNotif} (${paymentMethod}).`,
         linkTab: 'orders',
       });
+      if (deliveryMode === 'INSTANT') {
+        notifyRoles(['delivery'], {
+          orderId,
+          type: 'DELIVERY',
+          title: `⚡ INSTANT ${initialEtaMins}-MIN PICKUP: Order #${orderId}`,
+          message: `Express pickup ready for ${cleanAddress.city} (${cleanAddress.pincode}) — Claim now!`,
+          linkTab: 'orders',
+        });
+      }
       const sellerMap = new Map();
       for (const line of lines) {
         if (line.seller_id) {
@@ -3159,8 +3237,8 @@ async function api(req, res, url) {
   if (path === '/api/my-products' && method === 'GET') {
     if (!user || !['seller', 'manager', 'admin'].includes(user.role)) return fail(res, user ? 403 : 401, 'Seller or staff access is required.');
     const rows = user.role === 'seller'
-      ? db.prepare('SELECT id,title,brand,description,price,mrp,category,rating,reviews,stock,image,images_json,badge,model3d,colors_json,specs_json,highlights_json,assured,flipkart_url,delivery_charge,approval_status,review_note,is_active,seller_id FROM products WHERE seller_id=? ORDER BY created_at DESC, id DESC').all(user.id)
-      : db.prepare('SELECT id,title,brand,description,price,mrp,category,rating,reviews,stock,image,images_json,badge,model3d,colors_json,specs_json,highlights_json,assured,flipkart_url,delivery_charge,approval_status,review_note,is_active,seller_id FROM products ORDER BY created_at DESC, id DESC').all();
+      ? db.prepare('SELECT id,title,brand,description,price,mrp,category,rating,reviews,stock,image,images_json,badge,model3d,colors_json,specs_json,highlights_json,assured,is_instant,instant_mins,requires_rx,flipkart_url,delivery_charge,approval_status,review_note,is_active,seller_id FROM products WHERE seller_id=? ORDER BY created_at DESC, id DESC').all(user.id)
+      : db.prepare('SELECT id,title,brand,description,price,mrp,category,rating,reviews,stock,image,images_json,badge,model3d,colors_json,specs_json,highlights_json,assured,is_instant,instant_mins,requires_rx,flipkart_url,delivery_charge,approval_status,review_note,is_active,seller_id FROM products ORDER BY created_at DESC, id DESC').all();
     return sendJson(res, 200, { products: rows.map(productRow) });
   }
 
@@ -3210,8 +3288,8 @@ async function api(req, res, url) {
       const initialApproval = isSellerSubmission ? 'PENDING' : 'APPROVED';
       const dcVal = p.delivery_charge === null ? null : Math.round(p.delivery_charge);
       const imagesJson = JSON.stringify(p.images);
-      const result = db.prepare(`INSERT INTO products(seller_id,title,brand,description,price,mrp,category,stock,image,images_json,badge,model3d,assured,flipkart_url,delivery_charge,is_active,approval_status,review_note)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(owner, p.title, p.brand, p.description, p.price, p.mrp, p.category, p.stock, p.image, imagesJson, p.badge, p.model3d, p.assured, p.flipkart_url, dcVal, initialActive, initialApproval, '');
+      const result = db.prepare(`INSERT INTO products(seller_id,title,brand,description,price,mrp,category,stock,image,images_json,badge,model3d,assured,is_instant,instant_mins,requires_rx,flipkart_url,delivery_charge,is_active,approval_status,review_note)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(owner, p.title, p.brand, p.description, p.price, p.mrp, p.category, p.stock, p.image, imagesJson, p.badge, p.model3d, p.assured, p.is_instant, p.instant_mins, p.requires_rx, p.flipkart_url, dcVal, initialActive, initialApproval, '');
       if (isSellerSubmission) {
         notifyRoles(['admin', 'manager'], {
           type: 'PRODUCT',
@@ -3244,8 +3322,8 @@ async function api(req, res, url) {
     }
     const dcVal = p.delivery_charge === null ? null : Math.round(p.delivery_charge);
     const imagesJson = JSON.stringify(p.images);
-    db.prepare(`UPDATE products SET seller_id=?,title=?,brand=?,description=?,price=?,mrp=?,category=?,stock=?,image=?,images_json=?,badge=?,model3d=?,assured=?,flipkart_url=?,delivery_charge=?,is_active=?,approval_status=?,review_note=? WHERE id=?`)
-      .run(nextSellerId, p.title, p.brand, p.description, p.price, p.mrp, p.category, p.stock, p.image, imagesJson, p.badge, p.model3d, p.assured, p.flipkart_url, dcVal, nextActive, nextApproval, nextNote, id);
+    db.prepare(`UPDATE products SET seller_id=?,title=?,brand=?,description=?,price=?,mrp=?,category=?,stock=?,image=?,images_json=?,badge=?,model3d=?,assured=?,is_instant=?,instant_mins=?,requires_rx=?,flipkart_url=?,delivery_charge=?,is_active=?,approval_status=?,review_note=? WHERE id=?`)
+      .run(nextSellerId, p.title, p.brand, p.description, p.price, p.mrp, p.category, p.stock, p.image, imagesJson, p.badge, p.model3d, p.assured, p.is_instant, p.instant_mins, p.requires_rx, p.flipkart_url, dcVal, nextActive, nextApproval, nextNote, id);
     return sendJson(res, 200, { ok: true, approvalStatus: nextApproval });
   }
   return fail(res, 404, 'API route not found.');

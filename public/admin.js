@@ -1,4 +1,4 @@
-import { mount3DViewer, MODEL_3D_GROUPS } from '/engine3d.js?v=20261220-gallery';
+import { mount3DViewer, MODEL_3D_GROUPS } from '/engine3d.js?v=20261227-medical';
 import { mountRealMap } from '/realmap.js?v=20261220-osm';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -595,7 +595,7 @@ async function renderProductsTab(content) {
             <img src="${esc(p.image)}" alt="" />
             <div>
               <strong>${esc(p.title)}</strong>
-              <div style="font-size:10.5px;color:var(--muted)">${esc(p.brand)} · ${esc(p.category)}${(p.images?.length || 1) > 1 ? ` · <span style="color:#0f766e;font-weight:700">📷 ${p.images.length} photos</span>` : ''}${p.flipkart_url ? ' · <span style="color:var(--blue)">Flipkart Linked ↗</span>' : ''}</div>
+              <div style="font-size:10.5px;color:var(--muted)">${esc(p.brand)} · ${esc(p.category)}${(p.images?.length || 1) > 1 ? ` · <span style="color:#0f766e;font-weight:700">📷 ${p.images.length} photos</span>` : ''}${p.is_instant ? ` · <span style="color:#047857;font-weight:800">⚡ ${Number(p.instant_mins || 15)}m</span>` : ''}${p.requires_rx ? ' · <span style="color:#be123c;font-weight:800">℞ Rx</span>' : ''}${p.flipkart_url ? ' · <span style="color:var(--blue)">Flipkart Linked ↗</span>' : ''}</div>
             </div>
           </div>
         </td>
@@ -716,9 +716,14 @@ async function openProductModal(product = null, sellersList = null) {
           </div>
           <div class="field"><label>Description</label><textarea name="description" required>${esc(product?.description || '')}</textarea></div>
           <div class="form-grid">
-            <div class="field"><label>Category</label><select name="category">${['Mobiles & Tech','Electronics','Fashion','Beauty','Home & Living','Books & Media','Sports'].map(c => `<option ${product?.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
+            <div class="field"><label>Category</label><select name="category">${['Mobiles & Tech','Electronics','Fashion','Beauty','Home & Living','Books & Media','Sports','Medical & Pharmacy'].map(c => `<option ${product?.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
             <div class="field"><label>3D Model Geometry (Shown After Photos)</label><select name="model3d" id="adm-m3d-select">${renderModel3dOptions(product?.model3d || 'headphones')}</select></div>
           </div>
+          <div class="form-grid" style="background:#ecfdf5;padding:9px 11px;border-radius:9px;border:1px solid #a7f3d0">
+            <label style="display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;color:#065f46;cursor:pointer"><input type="checkbox" name="isInstant" ${product?.is_instant ? 'checked' : ''} /> ⚡ 15-Min Instant Delivery</label>
+            <label style="display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;color:#be123c;cursor:pointer"><input type="checkbox" name="requiresRx" ${product?.requires_rx ? 'checked' : ''} /> ℞ Requires Rx Prescription</label>
+          </div>
+          <div class="field"><label>Instant Delivery ETA (Minutes)</label><input name="instantMins" type="number" min="5" max="60" value="${Number(product?.instant_mins || 15)}" /></div>
           <div class="form-grid">
             <div class="field"><label>Selling Price (₹)</label><input name="price" type="number" min="0" required value="${product?.price ?? ''}" /></div>
             <div class="field"><label>MRP (₹)</label><input name="mrp" type="number" min="0" required value="${product?.mrp ?? ''}" /></div>
@@ -799,6 +804,9 @@ async function openProductModal(product = null, sellersList = null) {
     body.stock = Number(body.stock);
     body.deliveryCharge = body.deliveryCharge === '' ? null : Number(body.deliveryCharge);
     body.sellerId = Number(body.sellerId) || null;
+    body.isInstant = Boolean(fd.isInstant);
+    body.requiresRx = Boolean(fd.requiresRx);
+    body.instantMins = Number(fd.instantMins || 15);
     if (needsReview) body.approve = true;
     try {
       await api(editing ? `/api/products/${product.id}` : '/api/products', { method: editing ? 'PUT' : 'POST', body: JSON.stringify(body) });
@@ -1116,7 +1124,7 @@ async function renderOrdersTab(content) {
       let addr = {};
       try { addr = JSON.parse(o.address_json || '{}'); } catch {}
       return `<tr>
-        <td><strong>#${o.id}</strong><div style="font-size:10px;color:var(--muted)">${formatDate(o.created_at)}</div></td>
+        <td><strong>#${o.id}</strong><div style="font-size:10px;color:var(--muted)">${formatDate(o.created_at)}</div>${o.delivery_mode === 'INSTANT' ? '<div style="margin-top:3px"><span class="pill pill-green" style="font-size:9.5px">⚡ INSTANT</span></div>' : ''}${o.prescription_img ? `<div style="margin-top:3px"><a href="${esc(o.prescription_img)}" target="_blank" rel="noopener" class="pill pill-red" style="font-size:9.5px;text-decoration:none">℞ View Rx ↗</a></div>` : ''}</td>
         <td>
           <strong>${esc(o.customer_name || 'Customer')}</strong>
           <div style="font-size:10.5px;color:var(--muted)">${esc([addr.line1, addr.city, addr.pincode].filter(Boolean).join(', '))}</div>

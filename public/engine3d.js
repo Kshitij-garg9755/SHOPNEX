@@ -209,6 +209,13 @@ export const MODEL_3D_GROUPS = [
     ],
   },
   {
+    label: 'Medical & Pharmacy',
+    items: [
+      { id: 'medicine', label: '💊 Medicine / Tablets & Syrup' },
+      { id: 'firstaid', label: '🩺 First-Aid & Medical Kit' },
+    ],
+  },
+  {
     label: 'Home, Beauty & Lifestyle',
     items: [
       { id: 'skincare', label: '🧴 Skincare / Serum' },
@@ -547,6 +554,33 @@ function getModelParts(modelType) {
       add(buildCylinder(0.15, 0.17, 0.16, 22), [0, 0.34, 0], [0,0,0], [1,1,1], 'metal', 110, [0, 0.35, 0]);
       add(buildBox(0.40, 0.36, 0.40), [0, 0.58, 0], [0, 0.25, 0], [1,1,1], 'dark', 75, [0, 0.75, 0]);
       add(buildBox(0.28, 0.06, 0.28), [0, 0.76, 0], [0, 0.25, 0], [1,1,1], 'glow', 110, [0, 0.92, 0]);
+      break;
+    }
+    case 'medicine': {
+      // Pharmacy bottle + child-safe cap + blister tablet strip + medical cross badge
+      add(buildCylinder(0.36, 0.36, 0.98, 28), [-0.26, -0.32, 0], [0,0,0], [1,1,1], 'light', 75, [-0.4, -0.1, 0]);
+      add(buildBox(0.56, 0.44, 0.06), [-0.26, -0.32, 0.34], [0,0,0], [1,1,1], 'primary', 55, [-0.4, -0.1, 0.35]);
+      add(buildCylinder(0.28, 0.28, 0.22, 24), [-0.26, 0.28, 0], [0,0,0], [1,1,1], 'accent', 70, [-0.4, 0.55, 0]);
+      // Blister tablet pack leaning beside bottle
+      add(buildBox(0.68, 0.96, 0.07), [0.42, -0.30, 0.08], [0, -0.25, -0.06], [1,1,1], 'metal', 98, [0.55, 0, 0.2]);
+      for (const py of [-0.52, -0.28, -0.04]) {
+        for (const px of [0.28, 0.54]) {
+          add(buildSphere(0.08, 12, 10), [px, py, 0.14], [0,0,0], [1, 0.7, 0.7], 'primary', 85, [0.65, py * 0.6, 0.45]);
+        }
+      }
+      break;
+    }
+    case 'firstaid': {
+      // Medical First-Aid Box + top handle + raised 3D Medical Cross + side thermometer
+      add(buildBox(1.36, 0.94, 0.52), [0, -0.18, 0], [0,0,0], [1,1,1], 'light', 62, [0, -0.1, 0]);
+      add(buildBox(1.38, 0.12, 0.54), [0, 0.18, 0], [0,0,0], [1,1,1], 'metal', 95, [0, 0.25, 0]);
+      add(buildTorus(0.24, 0.045, 22, 10, Math.PI), [0, 0.34, 0], [0,0,0], [1,1,1], 'dark', 45, [0, 0.65, 0]);
+      // Raised 3D Medical Cross (+) on front
+      add(buildBox(0.46, 0.15, 0.07), [0, -0.18, 0.28], [0,0,0], [1,1,1], 'accent', 80, [0, -0.1, 0.55]);
+      add(buildBox(0.15, 0.46, 0.07), [0, -0.18, 0.28], [0,0,0], [1,1,1], 'accent', 80, [0, -0.1, 0.55]);
+      // Digital thermometer beside kit
+      add(buildBox(0.12, 0.88, 0.08), [0.84, -0.22, 0.08], [0, 0, -0.12], [1,1,1], 'primary', 72, [1.05, 0, 0.2]);
+      add(buildBox(0.08, 0.22, 0.09), [0.85, -0.05, 0.09], [0, 0, -0.12], [1,1,1], 'screen', 110, [1.05, 0.1, 0.35]);
       break;
     }
     default: {
