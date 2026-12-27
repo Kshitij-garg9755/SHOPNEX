@@ -289,6 +289,7 @@ addColumnIfMissing('users', 'avatar', "TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('users', 'address_json', "TEXT NOT NULL DEFAULT '{}'");
 addColumnIfMissing('users', 'super_coins', 'INTEGER NOT NULL DEFAULT 120');
 addColumnIfMissing('users', 'wallet_balance', 'REAL NOT NULL DEFAULT 0');
+addColumnIfMissing('users', 'allowed_category', "TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('products', 'brand', "TEXT NOT NULL DEFAULT 'SHOPNEX'");
 addColumnIfMissing('products', 'model3d', "TEXT NOT NULL DEFAULT 'box'");
 addColumnIfMissing('products', 'colors_json', "TEXT NOT NULL DEFAULT '[]'");
@@ -1045,12 +1046,13 @@ const publicUser = (user) => ({
   address: safeParseObj(user.address_json),
   superCoins: Number(user.super_coins ?? 120),
   walletBalance: Number(Number(user.wallet_balance ?? 0).toFixed(2)),
+  allowedCategory: user.allowed_category || '',
   is_active: Boolean(user.is_active ?? 1),
 });
 const getAuth = (req) => {
   const token = req.headers.authorization?.match(/^Bearer (.+)$/i)?.[1];
   if (!token) return null;
-  return db.prepare(`SELECT u.id,u.name,u.email,u.role,u.phone,u.avatar,u.address_json,u.super_coins,u.wallet_balance,u.is_active FROM sessions s JOIN users u ON u.id=s.user_id
+  return db.prepare(`SELECT u.id,u.name,u.email,u.role,u.phone,u.avatar,u.address_json,u.super_coins,u.wallet_balance,u.allowed_category,u.is_active FROM sessions s JOIN users u ON u.id=s.user_id
     WHERE s.token_hash=? AND s.expires_at>? AND u.is_active=1`).get(digest(token), Date.now()) || null;
 };
 function creditOrDebitUserWallet({ userId, orderId = null, type, amount, reason, createdBy = 'System' }) {
@@ -2062,8 +2064,8 @@ async function api(req, res, url) {
     }
 
     if (path === '/api/admin/users' && method === 'GET') {
-      const users = db.prepare('SELECT id,name,email,role,phone,wallet_balance,is_active,created_at FROM users ORDER BY created_at DESC LIMIT 500').all();
-      return sendJson(res, 200, { users: users.map(u => ({ ...u, wallet_balance: Number(u.wallet_balance || 0), is_active: Boolean(u.is_active) })) });
+      const users = db.prepare('SELECT id,name,email,role,phone,wallet_balance,allowed_category,is_active,created_at FROM users ORDER BY created_at DESC LIMIT 500').all();
+      return sendJson(res, 200, { users: users.map(u => ({ ...u, wallet_balance: Number(u.wallet_balance || 0), allowed_category: u.allowed_category || '', is_active: Boolean(u.is_active) })) });
     }
 
     const adminUserWallet = path.match(/^\/api\/admin\/users\/(\d+)\/wallet$/);
@@ -2173,6 +2175,7 @@ async function api(req, res, url) {
       const email = text(body.email, 180).toLowerCase();
       const phone = text(body.phone, 30);
       const role = text(body.role, 30).toLowerCase();
+      const allowedCategory = role === 'seller' ? text(body.allowedCategory, 60) : '';
       const password = String(body.password || '');
       if (!name || !email.includes('@') || password.length < 8) {
         return fail(res, 400, 'Enter name, valid email, and password (at least 8 characters).');
@@ -2181,14 +2184,26 @@ async function api(req, res, url) {
         return fail(res, 400, 'Invalid role selected.');
       }
       try {
-        const result = db.prepare('INSERT INTO users(name,email,password_hash,role,phone,is_active) VALUES(?,?,?,?,?,1)')
-          .run(name, email, passwordHash(password), role, phone);
-        const created = db.prepare('SELECT id,name,email,role,phone,is_active,created_at FROM users WHERE id=?').get(result.lastInsertRowid);
-        return sendJson(res, 201, { user: { ...created, is_active: Boolean(created.is_active) } });
+        const result = db.prepare('INSERT INTO users(name,email,password_hash,role,phone,allowed_category,is_active) VALUES(?,?,?,?,?,?,1)')
+          .run(name, email, passwordHash(password), role, phone, allowedCategory);
+        const created = db.prepare('SELECT id,name,email,role,phone,allowed_category,is_active,created_at FROM users WHERE id=?').get(result.lastInsertRowid);
+        return sendJson(res, 201, { user: { ...created, allowed_category: created.allowed_category || '', is_active: Boolean(created.is_active) } });
       } catch (err) {
         if (String(err.message).includes('UNIQUE')) return fail(res, 409, 'An account with this email already exists.');
         throw err;
       }
+    }
+
+    const adminSellerScope = path.match(/^\/api\/admin\/users\/(\d+)\/seller-scope$/);
+    if (adminSellerScope && method === 'PATCH') {
+      const id = Number(adminSellerScope[1]);
+      const body = await readBody(req);
+      const allowedCategory = text(body.allowedCategory, 60);
+      const target = db.prepare('SELECT id,role FROM users WHERE id=?').get(id);
+      if (!target) return fail(res, 404, 'User not found.');
+      if (target.role !== 'seller') return fail(res, 400, 'Category restriction can only be set on Seller accounts.');
+      db.prepare('UPDATE users SET allowed_category=? WHERE id=?').run(allowedCategory, id);
+      return sendJson(res, 200, { ok: true, allowedCategory });
     }
 
     const adminUserPwd = path.match(/^\/api\/admin\/users\/(\d+)\/password$/);
@@ -3283,6 +3298,9 @@ async function api(req, res, url) {
           owner = null; // platform-owned product
         }
       }
+      if (!canManageAnyProduct(user) && user.role === 'seller' && user.allowed_category && p.category !== user.allowed_category) {
+        return fail(res, 403, `Your seller account is restricted to "${user.allowed_category}" products only.`);
+      }
       const isSellerSubmission = user.role === 'seller';
       const initialActive = isSellerSubmission ? 0 : 1;
       const initialApproval = isSellerSubmission ? 'PENDING' : 'APPROVED';
@@ -3300,9 +3318,12 @@ async function api(req, res, url) {
       }
       return sendJson(res, 201, { id: result.lastInsertRowid, approvalStatus: initialApproval });
     }
-    const id = Number(productMatch[1]); const existing = db.prepare("SELECT seller_id,is_active,COALESCE(approval_status,'APPROVED') AS approval_status,review_note FROM products WHERE id=?").get(id);
+    const id = Number(productMatch[1]); const existing = db.prepare("SELECT seller_id,category,is_active,COALESCE(approval_status,'APPROVED') AS approval_status,review_note FROM products WHERE id=?").get(id);
     if (!existing) return fail(res, 404, 'Product not found.');
     if (!canManageAnyProduct(user) && existing.seller_id !== user.id) return fail(res, 403, 'You can only manage your own products.');
+    if (!canManageAnyProduct(user) && user.role === 'seller' && user.allowed_category && (existing.category !== user.allowed_category || p.category !== user.allowed_category)) {
+      return fail(res, 403, `Your seller account is restricted to "${user.allowed_category}" products only.`);
+    }
     let nextSellerId = existing.seller_id;
     let nextApproval = existing.approval_status;
     let nextActive = existing.is_active;

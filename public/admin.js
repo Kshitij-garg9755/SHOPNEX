@@ -885,7 +885,12 @@ async function renderUsersTab(content) {
           ${isSelf ? `<span class="pill ${rolePill}">ADMIN (YOU)</span>` : `
             <select class="select-input" style="height:30px;font-size:11px" data-change-role="${u.id}">
               ${['customer', 'seller', 'manager', 'delivery', 'admin'].map(r => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${r.toUpperCase()}</option>`).join('')}
-            </select>`}
+            </select>
+            ${u.role === 'seller' ? `
+              <select class="select-input" style="height:26px;font-size:10px;margin-top:4px;border-color:${u.allowed_category ? '#93c5fd' : 'var(--line)'};background:${u.allowed_category ? '#eff6ff' : '#fff'};color:${u.allowed_category ? '#1d4ed8' : 'var(--ink)'}" data-seller-scope="${u.id}" title="Seller Category Access">
+                <option value="" ${!u.allowed_category ? 'selected' : ''}>All Categories</option>
+                <option value="Medical & Pharmacy" ${u.allowed_category === 'Medical & Pharmacy' ? 'selected' : ''}>💊 Medical Only</option>
+              </select>` : ''}`}
         </td>
         <td>
           <div style="display:flex;align-items:center;gap:6px">
@@ -930,6 +935,13 @@ async function renderUsersTab(content) {
         renderUsersTab(content);
       } catch (err) { showToast(err.message); renderUsersTab(content); }
     }));
+    $$('[data-seller-scope]', tbody).forEach(sel => sel.addEventListener('change', async () => {
+      try {
+        await api(`/api/admin/users/${sel.dataset.sellerScope}/seller-scope`, { method: 'PATCH', body: JSON.stringify({ allowedCategory: sel.value }) });
+        showToast(sel.value ? `Seller restricted to ${sel.value} only.` : 'Seller can now add all categories.');
+        renderUsersTab(content);
+      } catch (err) { showToast(err.message); renderUsersTab(content); }
+    }));
     $$('[data-reset-pw]', tbody).forEach(btn => btn.addEventListener('click', () => openResetPasswordModal(Number(btn.dataset.resetPw), btn.dataset.uname, btn.dataset.uemail)));
     $$('[data-toggle-user]', tbody).forEach(btn => btn.addEventListener('click', async () => {
       const active = btn.dataset.next === 'true';
@@ -969,7 +981,7 @@ function openCreateStaffModal() {
       <form class="form-stack" id="create-staff-form">
         <div class="form-grid">
           <div class="field"><label>Account Role</label>
-            <select name="role" required>
+            <select name="role" id="staff-role-select" required>
               <option value="seller">🏪 Seller (Manage own products &amp; orders)</option>
               <option value="manager">📦 Manager (Manage all products &amp; fulfillment)</option>
               <option value="delivery">🚚 Delivery Partner (Pick up &amp; deliver orders)</option>
@@ -978,6 +990,13 @@ function openCreateStaffModal() {
             </select>
           </div>
           <div class="field"><label>Full Name</label><input name="name" required placeholder="e.g. Vikram Patel" /></div>
+        </div>
+        <div class="field" id="staff-seller-scope-wrap" style="background:#eff6ff;padding:10px 12px;border-radius:9px;border:1px solid #bfdbfe">
+          <label style="color:#1e3a8a">Seller Category Access</label>
+          <select name="allowedCategory">
+            <option value="">🏪 All Categories (General Seller)</option>
+            <option value="Medical & Pharmacy">💊 Medical &amp; Pharmacy Only (Medical Seller)</option>
+          </select>
         </div>
         <div class="form-grid">
           <div class="field"><label>Login Email ID</label><input name="email" type="email" required placeholder="seller1@yourstore.in" /></div>
@@ -997,6 +1016,9 @@ function openCreateStaffModal() {
   `);
 
   $('#gen-staff-pw').addEventListener('click', () => { $('#staff-pw-input').value = generatePassword(10); });
+  $('#staff-role-select').addEventListener('change', (e) => {
+    $('#staff-seller-scope-wrap').style.display = e.target.value === 'seller' ? '' : 'none';
+  });
 
   $('#create-staff-form').addEventListener('submit', async (e) => {
     e.preventDefault();
