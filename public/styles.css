@@ -284,6 +284,29 @@ body[data-festival]:not([data-festival="default"]) .eyebrow-pill {
   background: var(--fest-accent, var(--blue));
   color: #fff;
 }
+
+/* Refer & Earn 20% OFF Section */
+.refer-section { margin-top: 22px; }
+.refer-card {
+  background: linear-gradient(135deg, #fefce8 0%, #ecfdf5 100%);
+  border: 1px solid #fde047;
+  border-radius: 16px;
+  padding: 18px 20px;
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+}
+.refer-copy h2 { margin: 4px 0; font: 800 20px var(--display); color: #14532d; }
+.refer-copy p { margin: 0; font-size: 12.5px; color: #365314; max-width: 540px; }
+.refer-box { display: flex; flex-direction: column; gap: 8px; min-width: 280px; flex: 1; max-width: 460px; }
+.refer-link-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.refer-link-row code {
+  flex: 1; min-width: 170px; background: #fff; border: 1px solid #bbf7d0;
+  padding: 8px 10px; border-radius: 9px; font-size: 11.5px; font-weight: 800; color: #14532d; word-break: break-all;
+}
+.refer-coupons-list { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.refer-coupon-chip {
+  background: #dcfce7; color: #166534; border: 1px dashed #22c55e;
+  padding: 4px 9px; border-radius: 8px; font-size: 11px; font-weight: 800; cursor: pointer;
+}
 .instant-pill {
   display: inline-flex; align-items: center; gap: 3px;
   background: #dcfce7; color: #166534; border: 1px solid #86efac;

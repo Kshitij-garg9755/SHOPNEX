@@ -290,6 +290,19 @@ addColumnIfMissing('users', 'address_json', "TEXT NOT NULL DEFAULT '{}'");
 addColumnIfMissing('users', 'super_coins', 'INTEGER NOT NULL DEFAULT 120');
 addColumnIfMissing('users', 'wallet_balance', 'REAL NOT NULL DEFAULT 0');
 addColumnIfMissing('users', 'allowed_category', "TEXT NOT NULL DEFAULT ''");
+addColumnIfMissing('users', 'referral_code', "TEXT NOT NULL DEFAULT ''");
+addColumnIfMissing('users', 'referred_by', 'INTEGER');
+db.exec(`CREATE TABLE IF NOT EXISTS referrals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  referrer_id INTEGER NOT NULL,
+  referee_id INTEGER NOT NULL UNIQUE,
+  coupon_code TEXT NOT NULL UNIQUE,
+  discount_pct INTEGER NOT NULL DEFAULT 20,
+  max_discount INTEGER NOT NULL DEFAULT 2000,
+  is_used INTEGER NOT NULL DEFAULT 0,
+  used_order_id INTEGER,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);`);
 addColumnIfMissing('products', 'brand', "TEXT NOT NULL DEFAULT 'SHOPNEX'");
 addColumnIfMissing('products', 'model3d', "TEXT NOT NULL DEFAULT 'box'");
 addColumnIfMissing('products', 'colors_json', "TEXT NOT NULL DEFAULT '[]'");
@@ -1367,7 +1380,37 @@ for (const ord of ordersWithoutCoords) {
 
 const canManageAnyProduct = (user) => ['manager', 'admin'].includes(user.role);
 
-function evaluateCoupon(code, subtotal) {
+function ensureUserReferralCode(userId) {
+  const row = db.prepare('SELECT id, referral_code FROM users WHERE id=?').get(userId);
+  if (!row) return '';
+  if (row.referral_code) return row.referral_code;
+  const code = `SNX${userId}${randomBytes(2).toString('hex').toUpperCase()}`;
+  db.prepare('UPDATE users SET referral_code=? WHERE id=?').run(code, userId);
+  return code;
+}
+
+function processReferralOnNewUser(newUserId, newUserName, rawRefCode) {
+  const cleanRef = text(rawRefCode, 40).toUpperCase();
+  if (!cleanRef) return null;
+  const referrer = db.prepare('SELECT id, name FROM users WHERE UPPER(referral_code)=? AND is_active=1').get(cleanRef);
+  if (!referrer || referrer.id === newUserId) return null;
+  const already = db.prepare('SELECT id FROM referrals WHERE referee_id=?').get(newUserId);
+  if (already) return null;
+  const couponCode = `REF20-${newUserId}${randomBytes(2).toString('hex').toUpperCase()}`;
+  try {
+    db.prepare('INSERT INTO referrals(referrer_id,referee_id,coupon_code,discount_pct,max_discount,is_used) VALUES(?,?,?,?,?,0)')
+      .run(referrer.id, newUserId, couponCode, 20, 2000);
+    db.prepare('UPDATE users SET referred_by=? WHERE id=?').run(referrer.id, newUserId);
+    db.prepare(`INSERT INTO notifications(user_id,role_target,order_id,type,title,message,link_tab,is_read,created_at)
+      VALUES(?,'',NULL,'REFERRAL',?,?, 'account',0,?)`)
+      .run(referrer.id, '🎁 20% OFF Referral Coupon Earned!', `${newUserName} created a new account using your referral! Use coupon ${couponCode} for 20% OFF.`, new Date().toISOString());
+    return couponCode;
+  } catch {
+    return null;
+  }
+}
+
+function evaluateCoupon(code, subtotal, userId = null) {
   const clean = String(code || '').trim().toUpperCase();
   const fest = getFestivalConfig();
   const festCode = String(fest.couponCode || '').trim().toUpperCase();
@@ -1377,6 +1420,16 @@ function evaluateCoupon(code, subtotal) {
       return { code: festCode, discount: Math.min(Math.round(subtotal * (Number(fest.discountPct) / 100)), maxD) };
     }
     return { code: '', discount: 0 };
+  }
+  const refRow = db.prepare('SELECT id,referrer_id,discount_pct,max_discount,is_used FROM referrals WHERE UPPER(coupon_code)=?').get(clean);
+  if (refRow) {
+    if (!userId || refRow.referrer_id !== userId) {
+      throw Object.assign(new Error('This referral coupon belongs to another customer account.'), { status: 403 });
+    }
+    if (refRow.is_used) {
+      throw Object.assign(new Error('This referral coupon has already been used.'), { status: 400 });
+    }
+    return { code: clean, discount: Math.min(Math.round(subtotal * (Number(refRow.discount_pct || 20) / 100)), Number(refRow.max_discount || 2000)), referralId: refRow.id };
   }
   if (fest.festivalId !== 'default' && festCode && clean === festCode && Number(fest.discountPct) > 0) {
     const maxD = Number(fest.maxDiscount || 2000);
@@ -1772,15 +1825,18 @@ async function api(req, res, url) {
     otpStore.delete(email);
 
     let account = db.prepare('SELECT id,name,email,role,phone,avatar,address_json,super_coins,wallet_balance,is_active FROM users WHERE email=?').get(email);
+    const createdJustNow = !account;
     if (!account) {
       const derivedName = customName || email.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase()).slice(0, 60) || 'Customer';
       const randomPass = randomBytes(24).toString('hex');
       const result = db.prepare("INSERT INTO users(name,email,password_hash,role,is_active) VALUES(?,?,?,'customer',1)").run(derivedName, email, passwordHash(randomPass));
       account = db.prepare('SELECT id,name,email,role,phone,avatar,address_json,super_coins,wallet_balance,is_active FROM users WHERE id=?').get(result.lastInsertRowid);
+      ensureUserReferralCode(account.id);
+      processReferralOnNewUser(account.id, account.name, body.referralCode || body.ref || '');
     }
     if (!account || !account.is_active) return fail(res, 403, 'Account not available.');
     const token = createSessionForUser(account.id);
-    return sendJson(res, 200, { token, user: publicUser(account), isNewUser: record.isNewUser });
+    return sendJson(res, 200, { token, user: publicUser(account), isNewUser: createdJustNow });
   }
 
   if (path === '/api/auth/register' && method === 'POST') {
@@ -1790,9 +1846,36 @@ async function api(req, res, url) {
     if (!name || !email.includes('@') || password.length < 8) return fail(res, 400, 'Enter your name, a valid email and a password with at least 8 characters.');
     try {
       const result = db.prepare("INSERT INTO users(name,email,password_hash,role,is_active) VALUES(?,?,?,'customer',1)").run(name, email, passwordHash(password));
-      const token = createSessionForUser(result.lastInsertRowid);
-      return sendJson(res, 201, { token, user: publicUser(db.prepare('SELECT id,name,email,role,phone,avatar,address_json,super_coins,wallet_balance,is_active FROM users WHERE id=?').get(result.lastInsertRowid)) });
+      const newUid = Number(result.lastInsertRowid);
+      ensureUserReferralCode(newUid);
+      processReferralOnNewUser(newUid, name, body.referralCode || body.ref || '');
+      const token = createSessionForUser(newUid);
+      return sendJson(res, 201, { token, user: publicUser(db.prepare('SELECT id,name,email,role,phone,avatar,address_json,super_coins,wallet_balance,is_active FROM users WHERE id=?').get(newUid)) });
     } catch (err) { if (String(err.message).includes('UNIQUE')) return fail(res, 409, 'An account with this email already exists.'); throw err; }
+  }
+  if (path === '/api/referrals/me' && method === 'GET') {
+    const user = getAuth(req);
+    if (!user) return fail(res, 401, 'Sign in to view your referrals.');
+    const referralCode = ensureUserReferralCode(user.id);
+    const rows = db.prepare(`SELECT r.id, r.coupon_code, r.discount_pct, r.max_discount, r.is_used, r.created_at, u.name AS friend_name
+      FROM referrals r LEFT JOIN users u ON u.id=r.referee_id WHERE r.referrer_id=? ORDER BY r.id DESC`).all(user.id);
+    return sendJson(res, 200, {
+      referralCode,
+      referrals: rows.map(r => ({ ...r, is_used: Boolean(r.is_used) })),
+      availableCoupons: rows.filter(r => !r.is_used).map(r => ({ couponCode: r.coupon_code, discountPct: r.discount_pct, maxDiscount: r.max_discount, friendName: r.friend_name || 'Friend' })),
+    });
+  }
+  if (path === '/api/coupons/validate' && method === 'GET') {
+    const user = getAuth(req);
+    if (!user) return fail(res, 401, 'Sign in to validate coupons.');
+    const code = url.searchParams.get('code') || '';
+    const subtotal = Math.max(0, Number(url.searchParams.get('subtotal') || 0));
+    try {
+      const resC = evaluateCoupon(code, subtotal, user.id);
+      return sendJson(res, 200, { valid: true, code: resC.code, discount: resC.discount });
+    } catch (err) {
+      return fail(res, err.status || 400, err.message);
+    }
   }
   if (path === '/api/auth/me' && method === 'GET') {
     const user = getAuth(req); return user ? sendJson(res, 200, { user: publicUser(user) }) : fail(res, 401, 'Please sign in again.');
@@ -2455,7 +2538,7 @@ async function api(req, res, url) {
       const deliveryMode = (allInstant || String(body.deliveryMode || '').toUpperCase() === 'INSTANT') && allInstant ? 'INSTANT' : 'STANDARD';
       const initialEtaMins = deliveryMode === 'INSTANT' ? Math.max(10, ...lines.map(l => Number(l.instant_mins || 15))) : 45;
       const subtotal = lines.reduce((sum, item) => sum + Number(item.price) * item.quantity, 0);
-      const coupon = evaluateCoupon(body.couponCode, subtotal);
+      const coupon = evaluateCoupon(body.couponCode, subtotal, user.id);
       const discountedSubtotal = Math.max(0, subtotal - coupon.discount);
       const userBalRow = db.prepare('SELECT super_coins, wallet_balance FROM users WHERE id=?').get(user.id);
       const coinBal = Number(userBalRow?.super_coins ?? 0);
@@ -2521,6 +2604,9 @@ async function api(req, res, url) {
       const order = db.prepare(`INSERT INTO orders(user_id,status,subtotal,shipping,total,discount,coupon_code,coins_used,coins_discount,wallet_used,payment_method,payment_ref,payment_status,delivery_mode,prescription_img,address_json,dp_lat,dp_lng,dp_location_label,dp_eta_mins,dp_updated_at,dest_lat,dest_lng,cust_gps_shared,cust_loc_updated_at,cust_loc_label)
         VALUES(?,'CONFIRMED',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(user.id, subtotal, shipping, total, coupon.discount + coinsDiscount, coupon.code, coinsUsed, coinsDiscount, walletUsed, paymentMethod, finalPaymentRef, paymentStatus, deliveryMode, prescriptionImg, JSON.stringify(cleanAddress), dispatchHubLat, dispatchHubLng, deliveryMode === 'INSTANT' ? `⚡ Instant ${initialEtaMins}-Min Dispatch · ${dispatchHubLabel}` : dispatchHubLabel, initialEtaMins, nowIso, destLatVal, destLngVal, hasRealCustGps ? 1 : 0, hasRealCustGps ? nowIso : '', custLocLabel);
       const orderId = Number(order.lastInsertRowid);
+      if (coupon.referralId) {
+        db.prepare('UPDATE referrals SET is_used=1, used_order_id=? WHERE id=?').run(orderId, coupon.referralId);
+      }
       const insertItem = db.prepare('INSERT INTO order_items(order_id,product_id,title,image,price,quantity) VALUES(?,?,?,?,?,?)');
       const updateStock = db.prepare('UPDATE products SET stock=stock-? WHERE id=?');
       for (const item of lines) { insertItem.run(orderId, item.id, item.title, item.image, item.price, item.quantity); updateStock.run(item.quantity, item.id); }

@@ -440,6 +440,7 @@ function setSession(token, user) {
   if (user && typeof user.superCoins === 'number') syncCoins(user.superCoins);
   renderHeaderAccount(user);
   startNotifPolling();
+  renderReferSection();
 }
 
 function clearSession(callApi = true) {
@@ -449,6 +450,59 @@ function clearSession(callApi = true) {
   localStorage.removeItem('shopnex-token');
   stopNotifPolling();
   renderHeaderAccount(null);
+  renderReferSection();
+}
+
+async function renderReferSection() {
+  const panel = $('#refer-panel');
+  if (!panel) return;
+  const pendingRef = localStorage.getItem('shopnex-ref') || '';
+  if (!state.user) {
+    panel.innerHTML = `
+      <div class="refer-copy">
+        <span class="kicker">🎁 REFER &amp; EARN 20% OFF</span>
+        <h2>Dost ko invite karein, <em>20% OFF Coupon</em> payein!</h2>
+        <p>Apne friend ko SHOPNEX refer karein — jab wo aapke link se <strong>naya account create karega</strong>, tabhi aapko <strong>20% OFF Coupon</strong> (up to ₹2,000) milega.${pendingRef ? ` <br/><strong style="color:#b45309">Referral code ${escapeHTML(pendingRef)} detected — naya account banayein!</strong>` : ''}</p>
+      </div>
+      <div class="refer-box" style="align-items:flex-end">
+        <button type="button" class="button button-lime" id="refer-login-btn">${pendingRef ? 'Create New Account Now →' : 'Login to Get Your Referral Link →'}</button>
+      </div>`;
+    $('#refer-login-btn')?.addEventListener('click', () => openAuth(pendingRef ? 'register' : 'login'));
+    return;
+  }
+  try {
+    const data = await api('/api/referrals/me');
+    const shareUrl = `${location.origin}/?ref=${encodeURIComponent(data.referralCode)}`;
+    const avail = data.availableCoupons || [];
+    panel.innerHTML = `
+      <div class="refer-copy">
+        <span class="kicker">🎁 REFER &amp; EARN 20% OFF</span>
+        <h2>Share karein &amp; <em>20% OFF</em> kamayein!</h2>
+        <p>Rule: Jab aapka dost aapke link se <strong>naya account create karega</strong>, tab aapko turant ek <strong>20% OFF</strong> single-use coupon milega.</p>
+        ${avail.length ? `
+          <div class="refer-coupons-list">
+            ${avail.map(c => `<button type="button" class="refer-coupon-chip" data-copy-refc="${escapeHTML(c.couponCode)}">🎟️ ${escapeHTML(c.couponCode)} (20% OFF · ${escapeHTML(c.friendName)}) · Copy</button>`).join('')}
+          </div>` : '<div style="font-size:11px;color:#4d7c0f;margin-top:6px;font-weight:700">Abhi koi unused referral coupon nahi hai — doston ko invite karein!</div>'}
+      </div>
+      <div class="refer-box">
+        <div style="font-size:11px;font-weight:800;color:#14532d">YOUR REFERRAL CODE: <code>${escapeHTML(data.referralCode)}</code></div>
+        <div class="refer-link-row">
+          <code>${escapeHTML(shareUrl)}</code>
+          <button type="button" class="button button-blue" id="copy-refer-link" style="min-height:34px;padding:0 12px;font-size:11.5px">📋 Copy</button>
+          <a class="button button-lime" href="https://wa.me/?text=${encodeURIComponent(`SHOPNEX par 3D shopping try karo! Mere link se naya account banao: ${shareUrl}`)}" target="_blank" rel="noopener" style="min-height:34px;padding:0 12px;font-size:11.5px">💬 WhatsApp</a>
+        </div>
+      </div>`;
+    $('#copy-refer-link')?.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(shareUrl); } catch {}
+      showToast('🎁 Referral link copied! Dost ke naya account banane par aapko 20% OFF milega.');
+    });
+    $$('[data-copy-refc]', panel).forEach(b => b.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(b.dataset.copyRefc); } catch {}
+      showToast(`🎟️ Referral Coupon ${b.dataset.copyRefc} copied! Checkout par apply karein.`);
+    }));
+  } catch {
+    panel.innerHTML = '';
+  }
 }
 
 function renderPincodeHeader() {
@@ -512,6 +566,11 @@ async function init() {
   persistCart();
   persistWishlist();
   renderPincodeHeader();
+  const urlRef = new URLSearchParams(location.search).get('ref');
+  if (urlRef && /^[A-Za-z0-9_-]{3,40}$/.test(urlRef.trim())) {
+    localStorage.setItem('shopnex-ref', urlRef.trim().toUpperCase());
+  }
+  renderReferSection();
   $('#supercoin-count').textContent = state.superCoins;
   startCountdown();
   initHero3D();
@@ -1023,6 +1082,11 @@ function openPincodeModal() {
       state.pincode = info;
       localStorage.setItem('shopnex-pincode', JSON.stringify(info));
       renderPincodeHeader();
+  const urlRef = new URLSearchParams(location.search).get('ref');
+  if (urlRef && /^[A-Za-z0-9_-]{3,40}$/.test(urlRef.trim())) {
+    localStorage.setItem('shopnex-ref', urlRef.trim().toUpperCase());
+  }
+  renderReferSection();
       closeOverlay();
       showToast(`📍 Delivering to ${info.city}: ${info.etaText}`);
     } catch (err) {
@@ -1411,6 +1475,11 @@ async function openProduct(id, initialMode = 'photo') {
       state.pincode = res;
       localStorage.setItem('shopnex-pincode', JSON.stringify(res));
       renderPincodeHeader();
+  const urlRef = new URLSearchParams(location.search).get('ref');
+  if (urlRef && /^[A-Za-z0-9_-]{3,40}$/.test(urlRef.trim())) {
+    localStorage.setItem('shopnex-ref', urlRef.trim().toUpperCase());
+  }
+  renderReferSection();
       $('#detail-pin-result').style.color = 'var(--green)';
       $('#detail-pin-result').textContent = `✓ ${res.city}: ${res.etaText} · COD Available`;
     } catch (err) {
@@ -1668,13 +1737,24 @@ async function openCheckout(rows, subtotal) {
       if (st) { st.textContent = err.message; st.style.color = '#dc2626'; }
     }
   });
-  $('#apply-coupon').addEventListener('click', () => {
+  $('#apply-coupon').addEventListener('click', async () => {
     const raw = $('#coupon-input').value.trim().toUpperCase();
     const fest = state.paymentConfig?.festival;
     if (fest && fest.festivalId !== 'default' && fest.couponCode && raw === fest.couponCode.toUpperCase() && Number(fest.discountPct) > 0) {
       couponCode = raw;
       couponDiscount = Math.min(Math.round(subtotal * (Number(fest.discountPct) / 100)), Number(fest.maxDiscount || 2000));
       showToast(`${fest.emoji || '🎉'} ${raw} applied! ${fest.discountPct}% saved!`);
+    }
+    else if (raw.startsWith('REF20-')) {
+      try {
+        const chk = await api(`/api/coupons/validate?code=${encodeURIComponent(raw)}&subtotal=${subtotal}`);
+        couponCode = chk.code;
+        couponDiscount = chk.discount;
+        showToast(`🎁 Referral Coupon ${raw} applied! 20% saved!`);
+      } catch (err) {
+        couponCode = ''; couponDiscount = 0;
+        showToast(err.message);
+      }
     }
     else if (raw === 'SHOPNEX10') { couponCode = raw; couponDiscount = Math.min(Math.round(subtotal * 0.1), 1500); showToast('SHOPNEX10 applied! 10% saved ✦'); }
     else if (raw === 'FLIP3D' && subtotal >= 1500) { couponCode = raw; couponDiscount = 250; showToast('FLIP3D applied! ₹250 saved ✦'); }
@@ -2180,8 +2260,11 @@ function openAuth(initialTab = 'otp') {
     const button = $('#auth-form button[type="submit"]');
     button.disabled = true;
     const body = Object.fromEntries(new FormData(e.currentTarget).entries());
+    const refCode = localStorage.getItem('shopnex-ref') || '';
+    if (tab === 'register' && refCode) body.referralCode = refCode;
     try {
       const result = await api(`/api/auth/${tab}`, { method: 'POST', body: JSON.stringify(body) });
+      if (tab === 'register') localStorage.removeItem('shopnex-ref');
       setSession(result.token, result.user);
       closeOverlay();
       showToast(`Welcome to SHOPNEX, ${result.user.name.split(' ')[0]} ✦`);
@@ -2300,7 +2383,9 @@ function openAuth(initialTab = 'otp') {
     vbtn.disabled = true;
     vbtn.textContent = 'Verifying...';
     try {
-      const result = await api('/api/auth/otp-verify', { method: 'POST', body: JSON.stringify({ email, otp, name }) });
+      const referralCode = localStorage.getItem('shopnex-ref') || '';
+      const result = await api('/api/auth/otp-verify', { method: 'POST', body: JSON.stringify({ email, otp, name, referralCode }) });
+      if (result.isNewUser) localStorage.removeItem('shopnex-ref');
       setSession(result.token, result.user);
       closeOverlay();
       showToast(result.isNewUser ? `Account created! Welcome, ${result.user.name.split(' ')[0]} ✦` : `Verified! Welcome back, ${result.user.name.split(' ')[0]} ✦`);
@@ -3595,6 +3680,11 @@ async function openDashboard(tab = 'overview') {
             state.pincode = { pincode: res.user.address.pincode, city: res.user.address.city, etaText: 'Delivery by Tomorrow' };
             localStorage.setItem('shopnex-pincode', JSON.stringify(state.pincode));
             renderPincodeHeader();
+  const urlRef = new URLSearchParams(location.search).get('ref');
+  if (urlRef && /^[A-Za-z0-9_-]{3,40}$/.test(urlRef.trim())) {
+    localStorage.setItem('shopnex-ref', urlRef.trim().toUpperCase());
+  }
+  renderReferSection();
           }
           showToast('Profile saved successfully! ✓');
           openDashboard('account');
