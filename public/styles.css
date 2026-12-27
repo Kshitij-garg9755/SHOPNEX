@@ -201,6 +201,25 @@ a { color: inherit; text-decoration: none; }
   display: grid; place-items: center; font-size: 18px;
   box-shadow: 0 6px 16px rgba(5, 150, 105, 0.25);
 }
+.medical-section {
+  margin-top: 14px;
+  background: linear-gradient(135deg, #eff6ff 0%, #f0fdfa 100%);
+  border: 1px solid #bfdbfe;
+  border-radius: 16px;
+  padding: 16px 18px;
+}
+.medical-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.medical-head h2 { margin: 0; font: 800 18px var(--display); color: #1e3a8a; letter-spacing: -0.4px; }
+.medical-head small { font-size: 11.5px; color: #1d4ed8; }
+.medical-bolt {
+  width: 38px; height: 38px; border-radius: 11px; flex: none;
+  background: linear-gradient(135deg, #2563eb, #0d9488); color: #fff;
+  display: grid; place-items: center; font-size: 18px;
+  box-shadow: 0 6px 16px rgba(37, 99, 235, 0.25);
+}
 .instant-banner-btns { display: flex; gap: 8px; flex-wrap: wrap; }
 .instant-pill {
   display: inline-flex; align-items: center; gap: 3px;

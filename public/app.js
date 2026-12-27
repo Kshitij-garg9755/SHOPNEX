@@ -498,7 +498,8 @@ async function loadProducts() {
     renderNavigation();
     renderCategories();
     renderFilterCategories();
-    renderInstantMedicalStrip();
+    renderInstantStrip();
+    renderMedicalStrip();
     renderFlashDeals();
     renderProducts();
   } catch (error) {
@@ -520,11 +521,17 @@ function renderNavigation() {
     selectCategory(button.dataset.category);
   }));
   $('#nav-instant-btn')?.addEventListener('click', () => {
-    state.filters.instantOnly = !state.filters.instantOnly;
+    const next = !state.filters.instantOnly;
+    state.filters.instantOnly = next;
+    if (next) state.category = '';
     const cb = $('#filter-instant');
-    if (cb) cb.checked = state.filters.instantOnly;
-    renderNavigation();
-    renderProducts();
+    if (cb) cb.checked = next;
+    if (next) {
+      loadProducts();
+    } else {
+      renderNavigation();
+      renderProducts();
+    }
     $('#deals')?.scrollIntoView({ behavior: 'smooth' });
   });
 }
@@ -573,15 +580,15 @@ function renderFlashDeals() {
   $$('[data-flash-view]', rail).forEach(btn => btn.addEventListener('click', () => openProduct(Number(btn.dataset.flashView))));
 }
 
-function renderInstantMedicalStrip() {
+function renderInstantStrip() {
   const rail = $('#instant-rail');
   if (!rail) return;
   const items = [...state.catalog.values()]
-    .filter(p => p.is_instant || p.category === 'Medical & Pharmacy')
-    .sort((a, b) => (b.category === 'Medical & Pharmacy' ? 1 : 0) - (a.category === 'Medical & Pharmacy' ? 1 : 0) || (a.instant_mins || 15) - (b.instant_mins || 15))
+    .filter(p => p.is_instant && p.category !== 'Medical & Pharmacy')
+    .sort((a, b) => (a.instant_mins || 15) - (b.instant_mins || 15))
     .slice(0, 4);
   if (!items.length) {
-    rail.innerHTML = '<div style="font-size:12px;color:#065f46;padding:12px">Add Instant or Medical products in Admin/Seller Studio to show here.</div>';
+    rail.innerHTML = '<div style="font-size:12px;color:#065f46;padding:12px">Add Instant Delivery products in Admin/Seller Studio to show here.</div>';
     return;
   }
   rail.innerHTML = items.map(p => `
@@ -590,14 +597,38 @@ function renderInstantMedicalStrip() {
       <div class="flash-card-body">
         <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:3px">
           <span class="instant-pill">⚡ ${Number(p.instant_mins || 15)} MIN</span>
-          ${p.requires_rx ? '<span class="rx-pill">℞ Rx</span>' : ''}
         </div>
         <strong>${escapeHTML(p.title)}</strong>
         <div class="flash-card-price"><b>${money(p.price)}</b><span>${p.mrp > p.price ? `${Math.round((1 - p.price / p.mrp) * 100)}% off` : 'EXPRESS'}</span></div>
-        <span class="flash-card-tag">${escapeHTML(p.category === 'Medical & Pharmacy' ? '💊 Pharmacy · 3D Ready' : '⚡ Instant · 3D Ready')}</span>
+        <span class="flash-card-tag">⚡ Instant · 3D Ready</span>
       </div>
     </button>`).join('');
   $$('[data-inst-view]', rail).forEach(btn => btn.addEventListener('click', () => openProduct(Number(btn.dataset.instView))));
+}
+
+function renderMedicalStrip() {
+  const rail = $('#medical-rail');
+  if (!rail) return;
+  const items = [...state.catalog.values()]
+    .filter(p => p.category === 'Medical & Pharmacy')
+    .slice(0, 4);
+  if (!items.length) {
+    rail.innerHTML = '<div style="font-size:12px;color:#1e3a8a;padding:12px">Add Medical & Pharmacy products in Admin/Seller Studio to show here.</div>';
+    return;
+  }
+  rail.innerHTML = items.map(p => `
+    <button class="flash-card" data-med-view="${p.id}">
+      <img src="${escapeHTML(p.image)}" alt="${escapeHTML(p.title)}" referrerpolicy="no-referrer" />
+      <div class="flash-card-body">
+        <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:3px">
+          ${p.requires_rx ? '<span class="rx-pill">℞ Rx</span>' : '<span class="instant-pill" style="background:#dbeafe;color:#1e40af;border-color:#93c5fd">💊 OTC</span>'}
+        </div>
+        <strong>${escapeHTML(p.title)}</strong>
+        <div class="flash-card-price"><b>${money(p.price)}</b><span>${p.mrp > p.price ? `${Math.round((1 - p.price / p.mrp) * 100)}% off` : 'PHARMACY'}</span></div>
+        <span class="flash-card-tag">💊 Medical · 3D Ready</span>
+      </div>
+    </button>`).join('');
+  $$('[data-med-view]', rail).forEach(btn => btn.addEventListener('click', () => openProduct(Number(btn.dataset.medView))));
 }
 
 function visibleProducts() {
@@ -608,7 +639,7 @@ function visibleProducts() {
     if (off < state.filters.minDiscount) return false;
     if (state.filters.assuredOnly && !p.assured) return false;
     if (state.filters.inStockOnly && p.stock <= 0) return false;
-    if (state.filters.instantOnly && !p.is_instant) return false;
+    if (state.filters.instantOnly && (!p.is_instant || p.category === 'Medical & Pharmacy')) return false;
     return true;
   });
   if (state.sort === 'price-low') list.sort((a, b) => a.price - b.price);
@@ -706,6 +737,9 @@ function renderProducts() {
 
 function selectCategory(category) {
   state.category = category || '';
+  state.filters.instantOnly = false;
+  const finst = $('#filter-instant');
+  if (finst) finst.checked = false;
   if (!state.category) state.query = '';
   $('#search-input').value = state.query;
   loadProducts();
@@ -3655,13 +3689,22 @@ function bindStaticEvents() {
   $$('input[name="discount-filter"]').forEach(r => r.addEventListener('change', () => { state.filters.minDiscount = Number(r.value); renderProducts(); }));
   $('#filter-assured')?.addEventListener('change', (e) => { state.filters.assuredOnly = e.target.checked; renderProducts(); });
   $('#filter-instock')?.addEventListener('change', (e) => { state.filters.inStockOnly = e.target.checked; renderProducts(); });
-  $('#filter-instant')?.addEventListener('change', (e) => { state.filters.instantOnly = e.target.checked; renderNavigation(); renderProducts(); });
+  $('#filter-instant')?.addEventListener('change', (e) => {
+    state.filters.instantOnly = e.target.checked;
+    if (e.target.checked && state.category === 'Medical & Pharmacy') {
+      state.category = '';
+      loadProducts();
+      return;
+    }
+    renderNavigation();
+    renderProducts();
+  });
   $('#btn-filter-instant')?.addEventListener('click', () => {
+    state.category = '';
     state.filters.instantOnly = true;
     const cb = $('#filter-instant');
     if (cb) cb.checked = true;
-    renderNavigation();
-    renderProducts();
+    loadProducts();
     $('#deals')?.scrollIntoView({ behavior: 'smooth' });
   });
   $('#btn-open-medical')?.addEventListener('click', () => {

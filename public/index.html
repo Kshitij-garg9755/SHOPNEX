@@ -15,7 +15,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css?v=20261227-medical" />
+    <link rel="stylesheet" href="/styles.css?v=20261227-split" />
   </head>
   <body>
     <div class="opening-splash" id="app-opening-splash" aria-hidden="true">
@@ -167,22 +167,38 @@
         <div class="flash-rail" id="flash-rail"></div>
       </section>
 
-      <!-- Blinkit/Apollo-Style Instant Delivery & Medical Section -->
-      <section class="instant-med-section wrap" id="instant-medical-section">
+      <!-- Blinkit-Style 15-Min Instant Delivery Section (Non-Medical) -->
+      <section class="instant-med-section wrap" id="instant-section">
         <div class="instant-head">
           <div class="flash-title">
-            <span class="instant-bolt">💊</span>
+            <span class="instant-bolt">⚡</span>
             <div>
-              <h2>Instant 15-Min Delivery &amp; Medical Care</h2>
-              <small>Medicines, First-Aid, Oximeters &amp; Daily Essentials in 10–15 mins · Live Map &amp; Rx Support</small>
+              <h2>15-Min Instant Delivery</h2>
+              <small>Tech, Electronics &amp; Daily Essentials delivered in 10–15 mins · Live Rider Tracking</small>
             </div>
           </div>
           <div class="instant-banner-btns">
-            <button type="button" class="button button-lime" id="btn-filter-instant" style="min-height:34px;padding:0 13px;font-size:11.5px">⚡ View All Instant</button>
-            <button type="button" class="button button-blue" id="btn-open-medical" style="min-height:34px;padding:0 13px;font-size:11.5px">💊 Medical &amp; Pharmacy →</button>
+            <button type="button" class="button button-lime" id="btn-filter-instant" style="min-height:34px;padding:0 13px;font-size:11.5px">⚡ View All Instant →</button>
           </div>
         </div>
         <div class="flash-rail" id="instant-rail"></div>
+      </section>
+
+      <!-- Apollo-Style Medical & Pharmacy Section -->
+      <section class="medical-section wrap" id="medical-section">
+        <div class="medical-head">
+          <div class="flash-title">
+            <span class="medical-bolt">💊</span>
+            <div>
+              <h2>Medical &amp; Pharmacy</h2>
+              <small>Medicines, First-Aid, Oximeters &amp; Rx Prescription Care · Verified Pharmacy</small>
+            </div>
+          </div>
+          <div class="instant-banner-btns">
+            <button type="button" class="button button-blue" id="btn-open-medical" style="min-height:34px;padding:0 13px;font-size:11.5px">💊 View All Medical →</button>
+          </div>
+        </div>
+        <div class="flash-rail" id="medical-rail"></div>
       </section>
 
       <!-- Shop by Category -->
@@ -384,6 +400,6 @@
 
     <div id="overlay-root"></div>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
-    <script type="module" src="/app.js?v=20261227-medical"></script>
+    <script type="module" src="/app.js?v=20261227-split"></script>
   </body>
 </html>
