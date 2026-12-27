@@ -23,6 +23,7 @@ const state = {
   paymentConfig: { upiId: 'shopnex@ybl', merchantName: 'SHOPNEX Commerce', shippingFee: 0, freeShippingMin: 499 },
   token: localStorage.getItem('shopnex-token') || '',
   user: null,
+  instantZone: { checked: false, available: true, distanceKm: null, maxKm: 2, etaMins: 12, lat: null, lng: null, hubLabel: 'SHOPNEX Dark Store', hubPincode: '452001' },
 };
 
 const calcShipping = (amount, rows = []) => {
@@ -583,6 +584,50 @@ function renderFlashDeals() {
   $$('[data-flash-view]', rail).forEach(btn => btn.addEventListener('click', () => openProduct(Number(btn.dataset.flashView))));
 }
 
+async function checkInstantZone({ lat = null, lng = null, pincode = '' } = {}) {
+  try {
+    const params = new URLSearchParams();
+    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+      params.set('lat', String(lat));
+      params.set('lng', String(lng));
+    } else if (pincode) {
+      params.set('pincode', pincode);
+    }
+    const res = await api(`/api/instant-check?${params.toString()}`);
+    state.instantZone = {
+      checked: true,
+      available: Boolean(res.available),
+      distanceKm: res.distanceKm,
+      maxKm: Number(res.maxKm || 2),
+      etaMins: res.etaMins || 12,
+      lat: Number.isFinite(lat) ? lat : state.instantZone.lat,
+      lng: Number.isFinite(lng) ? lng : state.instantZone.lng,
+      hubLabel: res.hubLabel || 'SHOPNEX Dark Store',
+      hubPincode: res.hubPincode || '452001',
+    };
+    const etaBadge = $('#instant-eta-badge');
+    const zoneText = $('#instant-zone-text');
+    const banner = $('#instant-zone-banner');
+    if (etaBadge) etaBadge.textContent = res.available ? `${state.instantZone.etaMins} mins` : 'Unavailable (>2 km)';
+    if (zoneText) {
+      zoneText.textContent = res.distanceKm !== null
+        ? `${res.hubLabel} · ${res.distanceKm} km away (Max ${state.instantZone.maxKm} km)`
+        : `Blinkit-style ${state.instantZone.maxKm} km Dark-Store Zone · ${res.hubLabel} (PIN ${res.hubPincode})`;
+    }
+    if (banner) {
+      banner.hidden = false;
+      banner.className = `instant-zone-banner ${res.available ? 'ok' : 'blocked'}`;
+      banner.innerHTML = res.available
+        ? `<span>✓ <strong>Instant Delivery Active!</strong> ${res.distanceKm !== null ? `You are <strong>${res.distanceKm} km</strong> from ${escapeHTML(res.hubLabel)} (within ${state.instantZone.maxKm} km limit).` : `Delivering within ${state.instantZone.maxKm} km of ${escapeHTML(res.hubLabel)}.`}</span><span>⚡ ETA ~${state.instantZone.etaMins} mins</span>`
+        : `<span>⚠️ <strong>Outside ${state.instantZone.maxKm} km Instant Limit:</strong> Your location is <strong>${res.distanceKm} km</strong> from ${escapeHTML(res.hubLabel)}. Instant Delivery sirf ${state.instantZone.maxKm} km ke andar available hai.</span>`;
+    }
+    renderInstantStrip();
+    return state.instantZone;
+  } catch {
+    return state.instantZone;
+  }
+}
+
 function renderInstantStrip() {
   const rail = $('#instant-rail');
   if (!rail) return;
@@ -594,19 +639,39 @@ function renderInstantStrip() {
     rail.innerHTML = '<div style="font-size:12px;color:#065f46;padding:12px">Add Instant Delivery products in Admin/Seller Studio to show here.</div>';
     return;
   }
-  rail.innerHTML = items.map(p => `
-    <button class="flash-card" data-inst-view="${p.id}">
-      <img src="${escapeHTML(p.image)}" alt="${escapeHTML(p.title)}" referrerpolicy="no-referrer" />
-      <div class="flash-card-body">
-        <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:3px">
-          <span class="instant-pill">⚡ ${Number(p.instant_mins || 15)} MIN</span>
-        </div>
-        <strong>${escapeHTML(p.title)}</strong>
-        <div class="flash-card-price"><b>${money(p.price)}</b><span>${p.mrp > p.price ? `${Math.round((1 - p.price / p.mrp) * 100)}% off` : 'EXPRESS'}</span></div>
-        <span class="flash-card-tag">⚡ Instant · 3D Ready</span>
+  const zoneBlocked = state.instantZone.checked && !state.instantZone.available;
+  rail.innerHTML = items.map(p => {
+    const qty = Number(state.cart[p.id] || 0);
+    const eta = state.instantZone.checked && state.instantZone.available ? state.instantZone.etaMins : Number(p.instant_mins || 15);
+    return `<article class="blinkit-card">
+      <div class="blinkit-card-media" data-inst-view="${p.id}">
+        <img src="${escapeHTML(p.image)}" alt="${escapeHTML(p.title)}" referrerpolicy="no-referrer" />
+        <span class="blinkit-eta-tag">⚡ ${eta} MINS</span>
       </div>
-    </button>`).join('');
-  $$('[data-inst-view]', rail).forEach(btn => btn.addEventListener('click', () => openProduct(Number(btn.dataset.instView))));
+      <div class="blinkit-card-title" data-inst-view="${p.id}">${escapeHTML(p.title)}</div>
+      <div class="blinkit-card-foot">
+        <div class="blinkit-price-col">
+          <b>${money(p.price)}</b>
+          ${p.mrp > p.price ? `<del>${money(p.mrp)}</del>` : ''}
+        </div>
+        ${zoneBlocked
+          ? '<button type="button" class="blinkit-add-btn" disabled title="Outside 2 km Instant Zone">Out of 2km</button>'
+          : (qty > 0
+            ? `<div class="blinkit-qty-ctrl"><button type="button" data-inst-dec="${p.id}">−</button><span>${qty}</span><button type="button" data-inst-inc="${p.id}">+</button></div>`
+            : `<button type="button" class="blinkit-add-btn" data-inst-add="${p.id}" ${p.stock < 1 ? 'disabled' : ''}>${p.stock < 1 ? 'OUT' : 'ADD'}</button>`)}
+      </div>
+    </article>`;
+  }).join('');
+  $$('[data-inst-view]', rail).forEach(el => el.addEventListener('click', () => openProduct(Number(el.dataset.instView))));
+  $$('[data-inst-add]', rail).forEach(btn => btn.addEventListener('click', () => { addToCart(Number(btn.dataset.instAdd)); renderInstantStrip(); }));
+  $$('[data-inst-inc]', rail).forEach(btn => btn.addEventListener('click', () => { addToCart(Number(btn.dataset.instInc)); renderInstantStrip(); }));
+  $$('[data-inst-dec]', rail).forEach(btn => btn.addEventListener('click', () => {
+    const id = Number(btn.dataset.instDec);
+    const next = Number(state.cart[id] || 0) - 1;
+    if (next <= 0) delete state.cart[id]; else state.cart[id] = next;
+    persistCart();
+    renderInstantStrip();
+  }));
 }
 
 function renderMedicalStrip() {
@@ -1379,9 +1444,9 @@ async function openCheckout(rows, subtotal) {
   let couponDiscount = 0;
   let useCoins = false;
   let useCashWallet = Number(state.user?.walletBalance || 0) > 0;
-  let checkoutLat = null;
-  let checkoutLng = null;
-  let checkoutGpsLabel = '';
+  let checkoutLat = Number.isFinite(state.instantZone?.lat) ? state.instantZone.lat : null;
+  let checkoutLng = Number.isFinite(state.instantZone?.lng) ? state.instantZone.lng : null;
+  let checkoutGpsLabel = checkoutLat !== null ? `Verified 2 km Zone GPS (${checkoutLat.toFixed(4)}, ${checkoutLng.toFixed(4)})` : '';
   let prescriptionImg = '';
   const needsRx = rows.some(r => Boolean(r.product.requires_rx));
   const allInstant = rows.length > 0 && rows.every(r => Boolean(r.product.is_instant));
@@ -1405,7 +1470,7 @@ async function openCheckout(rows, subtotal) {
     <div class="modal-head"><div><div class="modal-kicker">SECURE CHECKOUT &amp; WALLET</div><h2>Delivery Address &amp; Payment</h2></div><button class="close-button" aria-label="Close">×</button></div>
     <div class="modal-body">
       <form class="form-stack" id="checkout-form">
-        ${allInstant ? `<div style="padding:9px 12px;border-radius:10px;background:#ecfdf5;border:1px solid #6ee7b7;font-size:12px;color:#065f46;font-weight:700">⚡ 15-Min Instant Hyperlocal Dispatch Active — Estimated delivery in ~${instantEta} mins!</div>` : ''}
+        ${allInstant ? `<div style="padding:9px 12px;border-radius:10px;background:${state.instantZone.checked && !state.instantZone.available ? '#fef2f2;border:1px solid #fecaca;color:#991b1b' : '#ecfdf5;border:1px solid #6ee7b7;color:#065f46'};font-size:12px;font-weight:700">${state.instantZone.checked && !state.instantZone.available ? `⚠️ Outside ${state.instantZone.maxKm} km Instant Zone (${state.instantZone.distanceKm} km from ${escapeHTML(state.instantZone.hubLabel)}). Instant orders sirf ${state.instantZone.maxKm} km ke andar hi place ho sakte hain.` : `⚡ Blinkit-Style ${state.instantZone.maxKm} km Instant Dispatch Active — ETA ~${instantEta} mins!`}</div>` : ''}
         ${needsRx ? `
           <div style="padding:11px 13px;border-radius:10px;background:#fff1f2;border:1px solid #fda4af">
             <div style="font-size:12px;font-weight:800;color:#be123c;margin-bottom:4px">℞ Doctor Prescription Required (Medical Safety)</div>
@@ -3704,6 +3769,28 @@ function bindStaticEvents() {
     }
     renderNavigation();
     renderProducts();
+  });
+  $('#btn-detect-instant-gps')?.addEventListener('click', () => {
+    const btn = $('#btn-detect-instant-gps');
+    if (!navigator.geolocation) {
+      checkInstantZone({ pincode: state.pincode?.pincode || '452001' });
+      return showToast('Browser GPS unavailable — checked by PIN code.');
+    }
+    btn.disabled = true;
+    btn.textContent = 'Detecting 2 km zone...';
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const z = await checkInstantZone({ lat: Number(pos.coords.latitude.toFixed(6)), lng: Number(pos.coords.longitude.toFixed(6)) });
+        btn.disabled = false;
+        btn.textContent = z.available ? `✓ ${z.distanceKm} km (In Zone)` : `⚠️ ${z.distanceKm} km (>2 km)`;
+      },
+      () => {
+        btn.disabled = false;
+        btn.textContent = '📍 Check My 2 km Zone';
+        showToast('Location permission denied — please allow GPS to check 2 km Instant zone.');
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
   });
   $('#btn-filter-instant')?.addEventListener('click', () => {
     state.category = '';

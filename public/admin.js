@@ -1081,7 +1081,8 @@ async function renderOrdersTab(content) {
   ]);
   const partners = data.deliveryPartners || [];
 
-  content.innerHTML = `
+    const hub = payCfg.instantHub || { hubLabel: 'SHOPNEX Dark Store', hubPincode: '452001', hubLat: 22.7196, hubLng: 75.8577, maxKm: 2 };
+    content.innerHTML = `
     ${payCfg ? `
     <div class="card" style="margin-bottom:14px">
       <div class="card-body">
@@ -1100,6 +1101,22 @@ async function renderOrdersTab(content) {
               <input id="adm-dc-min" name="freeShippingMin" type="number" min="0" required value="${Number(payCfg.freeShippingMin ?? 499)}" style="height:34px" />
             </div>
             <button type="submit" class="btn btn-primary btn-sm" style="height:34px;padding:0 14px">Save Delivery Charge</button>
+          </div>
+        </form>
+        <hr style="border:none;border-top:1px solid var(--line);margin:12px 0" />
+        <form id="adm-hub-form" style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;justify-content:space-between">
+          <div>
+            <strong style="font-size:13px;display:block">⚡ Blinkit-Style Instant Dark Store (Max 2 km Radius)</strong>
+            <span style="font-size:11px;color:var(--muted)">Instant orders are strictly blocked beyond this radius (max 2 km).</span>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end">
+            <div class="field" style="margin:0;min-width:150px"><label style="font-size:10px">Dark Store Name</label><input name="hubLabel" required value="${esc(hub.hubLabel)}" style="height:32px" /></div>
+            <div class="field" style="margin:0;width:95px"><label style="font-size:10px">Hub PIN</label><input name="hubPincode" required value="${esc(hub.hubPincode)}" style="height:32px" /></div>
+            <div class="field" style="margin:0;width:110px"><label style="font-size:10px">Hub Lat</label><input id="adm-hub-lat" name="hubLat" type="number" step="any" required value="${Number(hub.hubLat)}" style="height:32px" /></div>
+            <div class="field" style="margin:0;width:110px"><label style="font-size:10px">Hub Lng</label><input id="adm-hub-lng" name="hubLng" type="number" step="any" required value="${Number(hub.hubLng)}" style="height:32px" /></div>
+            <div class="field" style="margin:0;width:85px"><label style="font-size:10px">Max km (≤2)</label><input name="maxKm" type="number" step="0.1" min="0.5" max="2" required value="${Number(hub.maxKm)}" style="height:32px" /></div>
+            <button type="button" class="btn btn-outline btn-sm" id="adm-hub-gps" style="height:32px">📡 My GPS</button>
+            <button type="submit" class="btn btn-lime btn-sm" style="height:32px;padding:0 12px">Save Hub</button>
           </div>
         </form>
       </div>
@@ -1259,6 +1276,33 @@ async function renderOrdersTab(content) {
   paintOrders();
   $('#adm-order-search').addEventListener('input', (e) => { state.orderSearch = e.target.value; paintOrders(); });
   $('#adm-order-status').addEventListener('change', (e) => { state.orderStatusFilter = e.target.value; paintOrders(); });
+  $('#adm-hub-gps')?.addEventListener('click', () => {
+    if (!navigator.geolocation) return showToast('Browser GPS unavailable.');
+    navigator.geolocation.getCurrentPosition((pos) => {
+      $('#adm-hub-lat').value = Number(pos.coords.latitude.toFixed(6));
+      $('#adm-hub-lng').value = Number(pos.coords.longitude.toFixed(6));
+      showToast('📍 Hub GPS filled — click Save Hub to apply!');
+    }, () => showToast('Location permission denied.'));
+  });
+  $('#adm-hub-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(e.currentTarget).entries());
+    try {
+      await api('/api/admin/payment-settings', {
+        method: 'PUT',
+        body: JSON.stringify({
+          instantHub: {
+            hubLabel: fd.hubLabel,
+            hubPincode: fd.hubPincode,
+            hubLat: Number(fd.hubLat),
+            hubLng: Number(fd.hubLng),
+            maxKm: Math.min(2, Math.max(0.5, Number(fd.maxKm || 2))),
+          },
+        }),
+      });
+      showToast('⚡ Dark Store 2 km Hub updated!');
+    } catch (err) { showToast(err.message); }
+  });
   $('#adm-dc-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);

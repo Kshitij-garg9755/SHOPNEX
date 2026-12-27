@@ -221,6 +221,37 @@ a { color: inherit; text-decoration: none; }
   box-shadow: 0 6px 16px rgba(37, 99, 235, 0.25);
 }
 .instant-banner-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.instant-zone-banner {
+  margin-bottom: 11px; padding: 8px 12px; border-radius: 10px;
+  font-size: 11.5px; font-weight: 700; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.instant-zone-banner.ok { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
+.instant-zone-banner.blocked { background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
+.blinkit-card {
+  background: #fff; border: 1px solid #d1fae5; border-radius: 14px; padding: 10px;
+  display: flex; flex-direction: column; gap: 7px; text-align: left;
+  transition: transform .16s ease, box-shadow .16s ease;
+}
+.blinkit-card:hover { transform: translateY(-2px); box-shadow: 0 10px 22px rgba(5, 150, 105, 0.12); }
+.blinkit-card-media { position: relative; cursor: pointer; background: #f8fafc; border-radius: 10px; overflow: hidden; height: 116px; display: grid; place-items: center; }
+.blinkit-card-media img { width: 100%; height: 100%; object-fit: cover; }
+.blinkit-eta-tag { position: absolute; top: 7px; left: 7px; background: #ecfdf5; color: #047857; border: 1px solid #6ee7b7; padding: 2px 7px; border-radius: 999px; font-size: 9.5px; font-weight: 800; }
+.blinkit-card-title { font-size: 12.5px; font-weight: 800; color: var(--ink); line-height: 1.3; cursor: pointer; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 32px; }
+.blinkit-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; }
+.blinkit-price-col { display: flex; flex-direction: column; line-height: 1.15; }
+.blinkit-price-col b { font-size: 13.5px; color: var(--ink); }
+.blinkit-price-col del { font-size: 10px; color: var(--muted); }
+.blinkit-add-btn {
+  border: 1.5px solid #16a34a; background: #f0fdf4; color: #15803d;
+  font-weight: 800; font-size: 11.5px; padding: 5px 14px; border-radius: 8px; cursor: pointer;
+}
+.blinkit-add-btn:hover:not(:disabled) { background: #16a34a; color: #fff; }
+.blinkit-add-btn:disabled { opacity: 0.45; cursor: not-allowed; border-color: #cbd5e1; color: #64748b; background: #f1f5f9; }
+.blinkit-qty-ctrl {
+  display: inline-flex; align-items: center; gap: 8px;
+  background: #16a34a; color: #fff; border-radius: 8px; padding: 4px 8px; font-weight: 800; font-size: 12px;
+}
+.blinkit-qty-ctrl button { background: none; border: none; color: #fff; font-weight: 900; font-size: 13px; cursor: pointer; padding: 0 2px; }
 .instant-pill {
   display: inline-flex; align-items: center; gap: 3px;
   background: #dcfce7; color: #166534; border: 1px solid #86efac;

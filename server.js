@@ -726,6 +726,18 @@ function getPaymentConfig() {
     freeShippingMin: numSetting('free_shipping_min', envMin),
   };
 }
+function getInstantHubConfig() {
+  const rawLat = Number(getSetting('instant_hub_lat', '22.7196'));
+  const rawLng = Number(getSetting('instant_hub_lng', '75.8577'));
+  const rawMax = Number(getSetting('instant_max_km', '2'));
+  return {
+    hubLabel: (getSetting('instant_hub_label') || 'SHOPNEX Dark Store').trim(),
+    hubPincode: (getSetting('instant_hub_pincode') || '452001').trim(),
+    hubLat: Number.isFinite(rawLat) && rawLat >= -90 && rawLat <= 90 ? rawLat : 22.7196,
+    hubLng: Number.isFinite(rawLng) && rawLng >= -180 && rawLng <= 180 ? rawLng : 75.8577,
+    maxKm: Number.isFinite(rawMax) ? Math.min(2, Math.max(0.5, Number(rawMax.toFixed(2)))) : 2,
+  };
+}
 function computeOrderShipping(lines, discountedSubtotal) {
   const { shippingFee, freeShippingMin } = getPaymentConfig();
   const explicitLines = lines.filter(l => l.delivery_charge !== null && l.delivery_charge !== undefined);
@@ -1571,7 +1583,33 @@ async function api(req, res, url) {
   }
 
   if (path === '/api/payment-config' && method === 'GET') {
-    return sendJson(res, 200, { ...getPaymentConfig(), coinValueInr: 1, maxCoinDiscountPct: 50 });
+    return sendJson(res, 200, { ...getPaymentConfig(), instantHub: getInstantHubConfig(), coinValueInr: 1, maxCoinDiscountPct: 50 });
+  }
+
+  if (path === '/api/instant-check' && method === 'GET') {
+    const hub = getInstantHubConfig();
+    const rawLat = url.searchParams.get('lat');
+    const rawLng = url.searchParams.get('lng');
+    const pin = text(url.searchParams.get('pincode') || '', 12);
+    const lat = rawLat !== null && rawLat !== '' ? Number(rawLat) : NaN;
+    const lng = rawLng !== null && rawLng !== '' ? Number(rawLng) : NaN;
+    if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+      const distanceKm = haversineKm(lat, lng, hub.hubLat, hub.hubLng);
+      const available = distanceKm <= hub.maxKm;
+      const etaMins = available ? Math.max(8, Math.min(18, Math.round(7 + distanceKm * 4))) : null;
+      return sendJson(res, 200, { available, distanceKm, maxKm: hub.maxKm, etaMins, ...hub });
+    }
+    if (pin && pin === hub.hubPincode) {
+      return sendJson(res, 200, { available: true, distanceKm: 0.8, maxKm: hub.maxKm, etaMins: 10, ...hub });
+    }
+    if (pin) {
+      const c = coordsForPincode(pin);
+      const distanceKm = haversineKm(c.destLat, c.destLng, hub.hubLat, hub.hubLng);
+      const available = distanceKm <= hub.maxKm;
+      const etaMins = available ? Math.max(8, Math.min(18, Math.round(7 + distanceKm * 4))) : null;
+      return sendJson(res, 200, { available, distanceKm, maxKm: hub.maxKm, etaMins, ...hub });
+    }
+    return sendJson(res, 200, { available: true, distanceKm: null, maxKm: hub.maxKm, etaMins: 12, ...hub });
   }
 
   if (path === '/api/auth/login' && method === 'POST') {
@@ -1929,7 +1967,7 @@ async function api(req, res, url) {
       return sendJson(res, 200, { ok: true, configured: cfg.configured });
     }
     if (path === '/api/admin/payment-settings' && method === 'GET') {
-      return sendJson(res, 200, getPaymentConfig());
+      return sendJson(res, 200, { ...getPaymentConfig(), instantHub: getInstantHubConfig() });
     }
     if (path === '/api/admin/payment-settings' && method === 'PUT') {
       const body = await readBody(req);
@@ -1949,7 +1987,20 @@ async function api(req, res, url) {
       setSetting('merchant_gstin', gstin);
       setSetting('shipping_fee', shippingFee);
       setSetting('free_shipping_min', freeShippingMin);
-      return sendJson(res, 200, { ok: true, upiId, merchantName, gstin, shippingFee, freeShippingMin });
+      if (body.instantHub && typeof body.instantHub === 'object') {
+        const curHub = getInstantHubConfig();
+        const hLabel = text(body.instantHub.hubLabel, 80) || curHub.hubLabel;
+        const hPin = text(body.instantHub.hubPincode, 12) || curHub.hubPincode;
+        const hLat = Number(body.instantHub.hubLat);
+        const hLng = Number(body.instantHub.hubLng);
+        const hMax = Number(body.instantHub.maxKm);
+        setSetting('instant_hub_label', hLabel);
+        setSetting('instant_hub_pincode', hPin);
+        if (Number.isFinite(hLat) && hLat >= -90 && hLat <= 90) setSetting('instant_hub_lat', String(hLat));
+        if (Number.isFinite(hLng) && hLng >= -180 && hLng <= 180) setSetting('instant_hub_lng', String(hLng));
+        if (Number.isFinite(hMax)) setSetting('instant_max_km', String(Math.min(2, Math.max(0.5, hMax))));
+      }
+      return sendJson(res, 200, { ok: true, upiId, merchantName, gstin, shippingFee, freeShippingMin, instantHub: getInstantHubConfig() });
     }
     if (path === '/api/admin/email-test' && method === 'POST') {
       const body = await readBody(req);
@@ -2339,15 +2390,30 @@ async function api(req, res, url) {
       }
 
       const c = coordsForPincode(cleanAddress.pincode);
+      const instantHub = getInstantHubConfig();
       const rawCustLat = body.customerLat !== undefined && body.customerLat !== '' ? Number(body.customerLat) : NaN;
       const rawCustLng = body.customerLng !== undefined && body.customerLng !== '' ? Number(body.customerLng) : NaN;
       const hasRealCustGps = Number.isFinite(rawCustLat) && Number.isFinite(rawCustLng) && rawCustLat >= -90 && rawCustLat <= 90 && rawCustLng >= -180 && rawCustLng <= 180;
       const destLatVal = hasRealCustGps ? Number(rawCustLat.toFixed(6)) : c.destLat;
       const destLngVal = hasRealCustGps ? Number(rawCustLng.toFixed(6)) : c.destLng;
+      if (deliveryMode === 'INSTANT') {
+        const distFromHub = hasRealCustGps
+          ? haversineKm(destLatVal, destLngVal, instantHub.hubLat, instantHub.hubLng)
+          : (cleanAddress.pincode === instantHub.hubPincode ? 0.8 : haversineKm(c.destLat, c.destLng, instantHub.hubLat, instantHub.hubLng));
+        if (!Number.isFinite(distFromHub) || distFromHub > instantHub.maxKm) {
+          throw Object.assign(
+            new Error(`⚡ 15-Min Instant Delivery is only available within ${instantHub.maxKm} km of ${instantHub.hubLabel} (PIN ${instantHub.hubPincode}). Your location is ${Number.isFinite(distFromHub) ? `${distFromHub.toFixed(1)} km` : 'outside'} away.`),
+            { status: 400 }
+          );
+        }
+      }
+      const dispatchHubLat = deliveryMode === 'INSTANT' ? instantHub.hubLat : c.hubLat;
+      const dispatchHubLng = deliveryMode === 'INSTANT' ? instantHub.hubLng : c.hubLng;
+      const dispatchHubLabel = deliveryMode === 'INSTANT' ? instantHub.hubLabel : c.hubLabel;
       const custLocLabel = hasRealCustGps ? (text(body.customerLocLabel, 120) || 'Customer Live GPS at Checkout') : '';
       const nowIso = new Date().toISOString();
       const order = db.prepare(`INSERT INTO orders(user_id,status,subtotal,shipping,total,discount,coupon_code,coins_used,coins_discount,wallet_used,payment_method,payment_ref,payment_status,delivery_mode,prescription_img,address_json,dp_lat,dp_lng,dp_location_label,dp_eta_mins,dp_updated_at,dest_lat,dest_lng,cust_gps_shared,cust_loc_updated_at,cust_loc_label)
-        VALUES(?,'CONFIRMED',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(user.id, subtotal, shipping, total, coupon.discount + coinsDiscount, coupon.code, coinsUsed, coinsDiscount, walletUsed, paymentMethod, finalPaymentRef, paymentStatus, deliveryMode, prescriptionImg, JSON.stringify(cleanAddress), c.hubLat, c.hubLng, deliveryMode === 'INSTANT' ? `⚡ Instant ${initialEtaMins}-Min Dispatch · ${c.hubLabel}` : c.hubLabel, initialEtaMins, nowIso, destLatVal, destLngVal, hasRealCustGps ? 1 : 0, hasRealCustGps ? nowIso : '', custLocLabel);
+        VALUES(?,'CONFIRMED',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(user.id, subtotal, shipping, total, coupon.discount + coinsDiscount, coupon.code, coinsUsed, coinsDiscount, walletUsed, paymentMethod, finalPaymentRef, paymentStatus, deliveryMode, prescriptionImg, JSON.stringify(cleanAddress), dispatchHubLat, dispatchHubLng, deliveryMode === 'INSTANT' ? `⚡ Instant ${initialEtaMins}-Min Dispatch · ${dispatchHubLabel}` : dispatchHubLabel, initialEtaMins, nowIso, destLatVal, destLngVal, hasRealCustGps ? 1 : 0, hasRealCustGps ? nowIso : '', custLocLabel);
       const orderId = Number(order.lastInsertRowid);
       const insertItem = db.prepare('INSERT INTO order_items(order_id,product_id,title,image,price,quantity) VALUES(?,?,?,?,?,?)');
       const updateStock = db.prepare('UPDATE products SET stock=stock-? WHERE id=?');
