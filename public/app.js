@@ -630,7 +630,12 @@ function renderNavigation() {
     const cb = $('#filter-instant');
     if (cb) cb.checked = next;
     if (next) {
-      loadProducts();
+      const urlPid = Number(new URLSearchParams(location.search).get('product') || 0);
+  if (urlPid > 0) {
+    loadProducts().then(() => { if (state.catalog.has(urlPid)) openProduct(urlPid); });
+  } else {
+    loadProducts();
+  }
     } else {
       renderNavigation();
       renderProducts();
@@ -909,7 +914,12 @@ function selectCategory(category) {
   if (finst) finst.checked = false;
   if (!state.category) state.query = '';
   $('#search-input').value = state.query;
-  loadProducts();
+  const urlPid = Number(new URLSearchParams(location.search).get('product') || 0);
+  if (urlPid > 0) {
+    loadProducts().then(() => { if (state.catalog.has(urlPid)) openProduct(urlPid); });
+  } else {
+    loadProducts();
+  }
 }
 
 function resetFilters() {
@@ -925,7 +935,12 @@ function resetFilters() {
   $('#filter-instock').checked = false;
   const finst = $('#filter-instant');
   if (finst) finst.checked = false;
-  loadProducts();
+  const urlPid = Number(new URLSearchParams(location.search).get('product') || 0);
+  if (urlPid > 0) {
+    loadProducts().then(() => { if (state.catalog.has(urlPid)) openProduct(urlPid); });
+  } else {
+    loadProducts();
+  }
 }
 
 function addToCart(id, silent = false) {
@@ -1134,8 +1149,13 @@ async function openProduct(id, initialMode = 'photo') {
           <div class="modal-kicker">${escapeHTML(product.brand || 'SHOPNEX')} · ${escapeHTML(product.category)}</div>
           <h2>${escapeHTML(product.title)}</h2>
         </div>
-        <button class="close-button" aria-label="Close">×</button>
+        <div style="display:flex;align-items:center;gap:6px">
+          <button type="button" class="button button-outline" id="detail-copy-link" style="min-height:32px;padding:0 10px;font-size:11px">🔗 Copy Link</button>
+          <a class="button button-lime" href="https://wa.me/?text=${encodeURIComponent(`${product.title} — Only ${money(product.price)} on SHOPNEX! Check in 3D: ${location.origin}/?product=${product.id}`)}" target="_blank" rel="noopener" style="min-height:32px;padding:0 10px;font-size:11px">💬 Share</a>
+          <button class="close-button" aria-label="Close">×</button>
+        </div>
       </div>
+      <div class="modal-body" style="padding:0">
       <div class="product-detail">
         <div class="detail-media-col">
           <div class="detail-stage-box ${viewMode === 'photo' ? 'photo-mode' : viewMode === 'ar' ? 'ar-mode' : ''}" id="detail-stage-box">
@@ -1257,11 +1277,12 @@ async function openProduct(id, initialMode = 'photo') {
           <div>
             <h3 style="font:800 15px var(--display);margin:0 0 10px">Customer Reviews (${reviews.length})</h3>
             <div id="detail-reviews-list">
-              ${reviews.length ? reviews.slice(0, 4).map(r => `
+              ${reviews.length ? reviews.slice(0, 6).map(r => `
                 <div class="review-item">
                   <div class="review-head"><span class="review-pill">★ ${r.rating}</span><strong style="font-size:11.5px">${escapeHTML(r.title)}</strong></div>
                   <p>${escapeHTML(r.comment)}</p>
-                  <small style="color:var(--muted);font-size:10px">✓ Verified Buyer · ${escapeHTML(r.user_name)}</small>
+                  ${Array.isArray(r.images) && r.images.length ? `<div class="review-photos-row">${r.images.map(img => `<img src="${escapeHTML(img)}" class="review-photo-thumb" alt="Customer review photo" data-zoom-rev-img="${escapeHTML(img)}" />`).join('')}</div>` : ''}
+                  <small style="color:var(--muted);font-size:10px">${r.verified_purchase ? '✓ Verified Buyer' : 'Customer'} · ${escapeHTML(r.user_name)}</small>
                 </div>`).join('') : '<p style="font-size:12px;color:var(--muted)">No reviews yet. Be the first to review!</p>'}
             </div>
             <form id="review-form" class="form-stack" style="margin-top:12px;padding:12px;background:#f8f9fc;border-radius:9px;border:1px solid var(--line)">
@@ -1277,10 +1298,34 @@ async function openProduct(id, initialMode = 'photo') {
                 <input name="title" placeholder="Short headline" maxlength="100" style="height:36px;border:1px solid var(--line);border-radius:6px;padding:0 8px;font-size:11.5px" />
               </div>
               <textarea name="comment" required placeholder="Share your experience with this 3D find..." style="height:56px;border:1px solid var(--line);border-radius:6px;padding:8px;font-size:11.5px"></textarea>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <input type="file" id="rev-photo-file" accept="image/*" multiple hidden />
+                <button type="button" class="button button-outline" id="rev-photo-pick" style="min-height:32px;padding:0 11px;font-size:11px">📷 Add Photos (Max 3)</button>
+                <span id="rev-photo-count" style="font-size:11px;color:var(--muted)">Optional</span>
+              </div>
+              <div class="review-photos-row" id="rev-photo-previews" hidden></div>
               <button class="button button-outline" type="submit" style="min-height:34px">Submit Review</button>
             </form>
           </div>
         </div>
+      </div>
+      ${(() => {
+        const sameCat = [...state.catalog.values()].filter(p => p.id !== product.id && p.category === product.category);
+        const others = sameCat.length >= 4 ? sameCat : [...sameCat, ...[...state.catalog.values()].filter(p => p.id !== product.id && p.category !== product.category)];
+        const related = others.slice(0, 5);
+        return related.length ? `
+          <div class="related-products-wrap">
+            <h3 style="font:800 15px var(--display);margin:0 0 10px">Similar &amp; Related Products</h3>
+            <div class="related-rail">
+              ${related.map(rp => `
+                <button type="button" class="related-card" data-rel-pid="${rp.id}">
+                  <img src="${escapeHTML(rp.image)}" alt="${escapeHTML(rp.title)}" referrerpolicy="no-referrer" />
+                  <strong>${escapeHTML(rp.title)}</strong>
+                  <span>${money(rp.price)}</span>
+                </button>`).join('')}
+            </div>
+          </div>` : '';
+      })()}
       </div>
     </section>
   `, true);
@@ -1500,18 +1545,50 @@ async function openProduct(id, initialMode = 'photo') {
     openCheckout(rows, product.price * rows[0].quantity);
   });
 
+  let reviewPhotos = [];
+  $('#detail-copy-link')?.addEventListener('click', async () => {
+    const shareUrl = `${location.origin}/?product=${product.id}`;
+    try { await navigator.clipboard.writeText(shareUrl); } catch {}
+    showToast('🔗 Product link copied! Share anywhere.');
+  });
+  $$('[data-rel-pid]').forEach(btn => btn.addEventListener('click', () => openProduct(Number(btn.dataset.relPid))));
+  $$('[data-zoom-rev-img]').forEach(img => img.addEventListener('click', () => {
+    const w = window.open('', '_blank');
+    if (w) w.document.write(`<img src="${img.dataset.zoomRevImg}" style="max-width:100%;height:auto;display:block;margin:auto" />`);
+  }));
+  $('#rev-photo-pick')?.addEventListener('click', () => $('#rev-photo-file')?.click());
+  $('#rev-photo-file')?.addEventListener('change', async (e) => {
+    const files = [...(e.target.files || [])].slice(0, 3);
+    reviewPhotos = [];
+    for (const f of files) {
+      try { reviewPhotos.push(await compressProductPhotoFile(f)); } catch {}
+    }
+    const prev = $('#rev-photo-previews');
+    const cnt = $('#rev-photo-count');
+    if (cnt) cnt.textContent = reviewPhotos.length ? `${reviewPhotos.length} photo(s) ready` : 'Optional';
+    if (prev) {
+      prev.hidden = !reviewPhotos.length;
+      prev.innerHTML = reviewPhotos.map(u => `<img src="${u}" class="review-photo-thumb" alt="Preview" />`).join('');
+    }
+  });
+
   $('#review-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!state.user) { showToast('Please sign in first to submit a review.'); openAuth('login'); return; }
     const form = Object.fromEntries(new FormData(e.currentTarget).entries());
     try {
-      const res = await api(`/api/products/${id}/reviews`, { method: 'POST', body: JSON.stringify({ rating: Number(form.rating), title: form.title, comment: form.comment }) });
+      const res = await api(`/api/products/${id}/reviews`, { method: 'POST', body: JSON.stringify({ rating: Number(form.rating), title: form.title, comment: form.comment, images: reviewPhotos }) });
       const msg = res.superCoinsAwarded > 0
         ? `Thank you! Verified review is live ★ (+${res.superCoinsAwarded} SuperCoins)`
         : 'Thank you! Your review is live ★ (Verified orders earn +10 SuperCoins)';
       showToast(msg);
       if (typeof res.superCoins === 'number') syncCoins(res.superCoins);
-      loadProducts();
+      const urlPid = Number(new URLSearchParams(location.search).get('product') || 0);
+  if (urlPid > 0) {
+    loadProducts().then(() => { if (state.catalog.has(urlPid)) openProduct(urlPid); });
+  } else {
+    loadProducts();
+  }
       openProduct(id, viewMode);
     } catch (err) { showToast(err.message); }
   });
@@ -3901,7 +3978,12 @@ function bindStaticEvents() {
     $('#search-dropdown').hidden = true;
     state.query = searchInput.value.trim();
     state.category = '';
+    const urlPid = Number(new URLSearchParams(location.search).get('product') || 0);
+  if (urlPid > 0) {
+    loadProducts().then(() => { if (state.catalog.has(urlPid)) openProduct(urlPid); });
+  } else {
     loadProducts();
+  }
     $('#deals').scrollIntoView({ behavior: 'smooth' });
   });
   searchInput.addEventListener('input', () => {
@@ -3940,7 +4022,12 @@ function bindStaticEvents() {
     state.filters.instantOnly = e.target.checked;
     if (e.target.checked && state.category === 'Medical & Pharmacy') {
       state.category = '';
-      loadProducts();
+      const urlPid = Number(new URLSearchParams(location.search).get('product') || 0);
+  if (urlPid > 0) {
+    loadProducts().then(() => { if (state.catalog.has(urlPid)) openProduct(urlPid); });
+  } else {
+    loadProducts();
+  }
       return;
     }
     renderNavigation();
@@ -3973,7 +4060,12 @@ function bindStaticEvents() {
     state.filters.instantOnly = true;
     const cb = $('#filter-instant');
     if (cb) cb.checked = true;
+    const urlPid = Number(new URLSearchParams(location.search).get('product') || 0);
+  if (urlPid > 0) {
+    loadProducts().then(() => { if (state.catalog.has(urlPid)) openProduct(urlPid); });
+  } else {
     loadProducts();
+  }
     $('#deals')?.scrollIntoView({ behavior: 'smooth' });
   });
   $('#btn-open-medical')?.addEventListener('click', () => {

@@ -292,6 +292,7 @@ addColumnIfMissing('users', 'wallet_balance', 'REAL NOT NULL DEFAULT 0');
 addColumnIfMissing('users', 'allowed_category', "TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('users', 'referral_code', "TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('users', 'referred_by', 'INTEGER');
+addColumnIfMissing('reviews', 'images_json', "TEXT NOT NULL DEFAULT '[]'");
 db.exec(`CREATE TABLE IF NOT EXISTS referrals (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   referrer_id INTEGER NOT NULL,
@@ -1683,7 +1684,8 @@ async function api(req, res, url) {
     const row = db.prepare(`SELECT id,title,brand,description,price,mrp,category,rating,reviews,stock,image,images_json,badge,model3d,colors_json,specs_json,highlights_json,assured,is_instant,instant_mins,requires_rx,flipkart_url,delivery_charge,approval_status,review_note
       FROM products WHERE id=? AND is_active=1 AND COALESCE(approval_status,'APPROVED')='APPROVED'`).get(id);
     if (!row) return fail(res, 404, 'Product not found.');
-    const reviews = db.prepare('SELECT id,user_name,rating,title,comment,verified_purchase,created_at FROM reviews WHERE product_id=? ORDER BY created_at DESC LIMIT 30').all(id);
+    const reviews = db.prepare('SELECT id,user_name,rating,title,comment,images_json,verified_purchase,created_at FROM reviews WHERE product_id=? ORDER BY created_at DESC LIMIT 30').all(id)
+      .map(r => ({ ...r, images: safeParseArray(r.images_json) }));
     return sendJson(res, 200, { product: productRow(row), reviews });
   }
 
@@ -1701,11 +1703,13 @@ async function api(req, res, url) {
     const rating = Math.round(Number(body.rating));
     const title = text(body.title, 100);
     const comment = text(body.comment, 600);
+    const rawImgs = Array.isArray(body.images) ? body.images : [];
+    const cleanImgs = rawImgs.map(u => cleanImageStr(u)).filter(u => u && validProductImage(u)).slice(0, 3);
     if (!Number.isInteger(rating) || rating < 1 || rating > 5 || !comment) return fail(res, 400, 'Select a star rating (1-5) and write your review.');
     const purchased = Boolean(db.prepare("SELECT 1 FROM orders o JOIN order_items i ON i.order_id=o.id WHERE o.user_id=? AND i.product_id=? AND o.status!='CANCELLED' LIMIT 1").get(authUser.id, id));
     const coinsReward = purchased ? 10 : 0;
-    db.prepare('INSERT INTO reviews(product_id,user_id,user_name,rating,title,comment,verified_purchase) VALUES(?,?,?,?,?,?,?)')
-      .run(id, authUser.id, authUser.name, rating, title || (purchased ? 'Verified Buyer Review' : 'Customer Review'), comment, purchased ? 1 : 0);
+    db.prepare('INSERT INTO reviews(product_id,user_id,user_name,rating,title,comment,images_json,verified_purchase) VALUES(?,?,?,?,?,?,?,?)')
+      .run(id, authUser.id, authUser.name, rating, title || (purchased ? 'Verified Buyer Review' : 'Customer Review'), comment, JSON.stringify(cleanImgs), purchased ? 1 : 0);
     const nextReviews = Number(prod.reviews) + 1;
     const nextRating = Number((((Number(prod.rating) * Number(prod.reviews)) + rating) / nextReviews).toFixed(1));
     db.prepare('UPDATE products SET rating=?,reviews=? WHERE id=?').run(nextRating, nextReviews, id);
