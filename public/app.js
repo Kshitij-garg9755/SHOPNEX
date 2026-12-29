@@ -15,6 +15,8 @@ const state = {
   sort: 'featured',
   filters: { maxPrice: 85000, minRating: 0, minDiscount: 0, assuredOnly: false, inStockOnly: false, instantOnly: false },
   cart: JSON.parse(localStorage.getItem('shopnex-cart') || '{}'),
+  cartVariants: JSON.parse(localStorage.getItem('shopnex-cart-variants') || '{}'),
+  savedForLater: JSON.parse(localStorage.getItem('shopnex-saved') || '[]'),
   wishlist: new Set(JSON.parse(localStorage.getItem('shopnex-wishlist') || '[]')),
   compare: new Set(JSON.parse(localStorage.getItem('shopnex-compare') || '[]')),
   recent: JSON.parse(localStorage.getItem('shopnex-recent') || '[]'),
@@ -186,6 +188,9 @@ function persistCart() {
 function persistWishlist() {
   localStorage.setItem('shopnex-wishlist', JSON.stringify([...state.wishlist]));
   $('#wishlist-count').textContent = state.wishlist.size;
+  if (state.token) {
+    api('/api/wishlist/sync', { method: 'POST', body: JSON.stringify({ productIds: [...state.wishlist] }) }).catch(() => {});
+  }
 }
 
 function persistCompare() {
@@ -1126,12 +1131,18 @@ async function openProduct(id, initialMode = 'photo') {
 
   let product = cached;
   let reviews = [];
+  let questions = [];
   try {
     const detail = await api(`/api/products/${id}`);
     product = detail.product;
     reviews = detail.reviews || [];
+    questions = detail.questions || [];
     state.catalog.set(id, product);
   } catch { /* fallback to cached */ }
+  const variants = Array.isArray(product.variants) ? product.variants : [];
+  let selectedVariant = state.cartVariants[id] || (variants[0] || '');
+  const comboProd = [...state.catalog.values()].find(p => p.id !== product.id && p.stock > 0 && p.category === product.category)
+    || [...state.catalog.values()].find(p => p.id !== product.id && p.stock > 0) || null;
 
   const gallery = (Array.isArray(product.images) && product.images.length) ? product.images.slice(0, 5) : [product.image].filter(Boolean);
   let activeImgIdx = 0;
@@ -1236,6 +1247,24 @@ async function openProduct(id, initialMode = 'photo') {
             </div>
           </div>
 
+          ${variants.length ? `
+            <div>
+              <small style="font-size:10px;font-weight:800;color:var(--muted);display:block;margin-bottom:6px">SELECT SIZE / VARIANT</small>
+              <div class="variant-chips" id="detail-variants">
+                ${variants.map(v => `<button type="button" class="variant-chip ${v === selectedVariant ? 'active' : ''}" data-var-pick="${escapeHTML(v)}">${escapeHTML(v)}</button>`).join('')}
+              </div>
+            </div>` : ''}
+
+          ${comboProd ? `
+            <div class="combo-box">
+              <div style="font-size:11.5px;color:#14532d">
+                <strong>🛍️ Frequently Bought Together</strong>
+                <div>${escapeHTML(product.title)} + ${escapeHTML(comboProd.title)}</div>
+                <small style="color:#15803d;font-weight:800">Combo Total: ${money(product.price + comboProd.price)}</small>
+              </div>
+              <button type="button" class="button button-lime" id="detail-combo-add" style="min-height:33px;padding:0 12px;font-size:11px">＋ Add Both to Cart</button>
+            </div>` : ''}
+
           <div class="offers-box">
             <strong>🏷️ Available Bank &amp; Sale Offers</strong>
             <ul>
@@ -1306,6 +1335,22 @@ async function openProduct(id, initialMode = 'photo') {
               <div class="review-photos-row" id="rev-photo-previews" hidden></div>
               <button class="button button-outline" type="submit" style="min-height:34px">Submit Review</button>
             </form>
+          </div>
+        </div>
+        <div class="qa-wrap">
+          <h3 style="font:800 15px var(--display);margin:0 0 10px">Questions &amp; Answers (${questions.length})</h3>
+          <form id="qa-ask-form" class="coupon-row" style="margin-bottom:10px">
+            <input id="qa-input" placeholder="Have a question? Ask about size, expiry, warranty..." maxlength="300" required />
+            <button type="submit" class="button button-outline" style="min-height:38px;padding:0 13px">Ask Question</button>
+          </form>
+          <div id="detail-qa-list">
+            ${questions.length ? questions.map(q => `
+              <div class="qa-item">
+                <strong>Q: ${escapeHTML(q.question)}</strong>
+                ${q.answer
+                  ? `<div class="qa-ans"><strong>A:</strong> ${escapeHTML(q.answer)} <span style="font-size:10px;color:var(--muted)">— ${escapeHTML(q.answered_by || 'Seller')} (${escapeHTML(q.answered_role || 'staff')})</span></div>`
+                  : `<div style="margin-top:5px;display:flex;align-items:center;gap:8px"><span style="font-size:11px;color:var(--muted)">Awaiting answer</span>${state.user ? `<button type="button" class="danger-link" data-qa-ans="${q.id}">Answer this →</button>` : ''}</div>`}
+              </div>`).join('') : '<p style="font-size:12px;color:var(--muted);margin:0">No questions yet. Ask the first question!</p>'}
           </div>
         </div>
       </div>
@@ -1546,6 +1591,42 @@ async function openProduct(id, initialMode = 'photo') {
   });
 
   let reviewPhotos = [];
+  $$('[data-var-pick]').forEach(btn => btn.addEventListener('click', () => {
+    $$('[data-var-pick]').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    selectedVariant = btn.dataset.varPick;
+    state.cartVariants[id] = selectedVariant;
+    localStorage.setItem('shopnex-cart-variants', JSON.stringify(state.cartVariants));
+  }));
+  $('#detail-combo-add')?.addEventListener('click', () => {
+    if (selectedVariant) {
+      state.cartVariants[id] = selectedVariant;
+      localStorage.setItem('shopnex-cart-variants', JSON.stringify(state.cartVariants));
+    }
+    addToCart(product.id, true);
+    if (comboProd) addToCart(comboProd.id, true);
+    showToast('🛍️ Both combo items added to Cart!');
+  });
+  $('#qa-ask-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!state.user) { showToast('Please sign in to ask a question.'); openAuth('login'); return; }
+    const q = $('#qa-input').value.trim();
+    if (q.length < 5) return showToast('Enter at least 5 characters.');
+    try {
+      await api(`/api/products/${id}/questions`, { method: 'POST', body: JSON.stringify({ question: q }) });
+      showToast('❓ Question posted! Seller/Admin will reply soon.');
+      openProduct(id, viewMode);
+    } catch (err) { showToast(err.message); }
+  });
+  $$('[data-qa-ans]').forEach(btn => btn.addEventListener('click', async () => {
+    const ans = window.prompt('Write your answer for the customer:');
+    if (!ans || ans.trim().length < 2) return;
+    try {
+      await api(`/api/questions/${btn.dataset.qaAns}/answer`, { method: 'POST', body: JSON.stringify({ answer: ans.trim() }) });
+      showToast('✓ Answer posted!');
+      openProduct(id, viewMode);
+    } catch (err) { showToast(err.message); }
+  }));
   $('#detail-copy-link')?.addEventListener('click', async () => {
     const shareUrl = `${location.origin}/?product=${product.id}`;
     try { await navigator.clipboard.writeText(shareUrl); } catch {}
@@ -1601,14 +1682,38 @@ async function openCart() {
   const shipping = calcShipping(subtotal, rows);
   const freeMin = Number(state.paymentConfig?.freeShippingMin ?? 499);
   const hasDefaultRow = rows.some(r => (r?.product?.delivery_charge ?? r?.delivery_charge ?? null) === null);
+  const savedRows = (state.savedForLater || []).map(pid => state.catalog.get(Number(pid))).filter(Boolean);
   showOverlay(`<aside class="panel" role="dialog" aria-modal="true" aria-label="Your shopping cart"><div class="panel-head"><h2>My Cart <span style="font-size:12px;color:var(--muted);font-weight:600">(${rows.reduce((sum, row) => sum + row.quantity, 0)} items)</span></h2><button class="close-button" aria-label="Close">×</button></div><div class="panel-body">
-    ${rows.length ? `<div>${rows.map(({ product, quantity }) => `<div class="cart-item"><img src="${escapeHTML(product.image)}" alt="" /><div><h3>${escapeHTML(product.title)}</h3><small>${escapeHTML(product.brand || product.category)}</small><div class="qty-control"><button data-qty-minus="${product.id}" aria-label="Decrease quantity">−</button><span>${quantity}</span><button data-qty-plus="${product.id}" aria-label="Increase quantity">+</button></div></div><div><div class="cart-item-price">${money(product.price * quantity)}</div><button class="remove-item" data-remove="${product.id}" aria-label="Remove item">×</button></div></div>`).join('')}</div>
+    ${rows.length ? `<div>${rows.map(({ product, quantity }) => `<div class="cart-item"><img src="${escapeHTML(product.image)}" alt="" /><div><h3>${escapeHTML(product.title)}</h3><small>${escapeHTML(product.brand || product.category)}${state.cartVariants[product.id] ? ` · <strong>${escapeHTML(state.cartVariants[product.id])}</strong>` : ''}</small><div class="qty-control"><button data-qty-minus="${product.id}" aria-label="Decrease quantity">−</button><span>${quantity}</span><button data-qty-plus="${product.id}" aria-label="Increase quantity">+</button><button type="button" class="danger-link" style="margin-left:8px;font-size:10.5px" data-save-later="${product.id}">Save for later</button></div></div><div><div class="cart-item-price">${money(product.price * quantity)}</div><button class="remove-item" data-remove="${product.id}" aria-label="Remove item">×</button></div></div>`).join('')}</div>
       <div class="cart-shipping-note">${shipping === 0 ? '✓ Yay! FREE Express Delivery unlocked.' : (hasDefaultRow && freeMin > 0 ? `Add ${money(Math.max(1, freeMin - subtotal))} more for FREE delivery.` : `Delivery charge ${money(shipping)} applied.`)}</div><div class="cart-summary"><div class="cart-summary-row"><span>Price (${rows.reduce((s, r) => s + r.quantity, 0)} items)</span><strong>${money(subtotal)}</strong></div><div class="cart-summary-row"><span>Delivery Charges</span><strong>${shipping ? money(shipping) : 'FREE'}</strong></div><div class="cart-summary-row total"><span>Total Amount</span><strong>${money(subtotal + shipping)}</strong></div></div><button class="button button-orange full-button" id="checkout-button">PLACE ORDER →</button><p class="fine-print">Safe and Secure Payments · 100% Authentic Products · Use code SHOPNEX10 on next step</p>`
       : `<div class="cart-empty"><div class="empty-bag">🛒</div><strong>Your Cart is empty!</strong><p>Explore our 3D products and add items to your cart.</p><button class="button button-lime" id="keep-shopping">Shop Now <span>→</span></button></div>`}
+    ${savedRows.length ? `<div class="saved-later-wrap"><strong style="font-size:12px;display:block;margin-bottom:8px">💾 Saved for Later (${savedRows.length})</strong>${savedRows.map(sp => `<div class="cart-item"><img src="${escapeHTML(sp.image)}" alt="" /><div><h3>${escapeHTML(sp.title)}</h3><small>${money(sp.price)}</small><div style="margin-top:5px;display:flex;gap:10px"><button type="button" class="danger-link" data-move-cart="${sp.id}">Move to Cart</button><button type="button" class="danger-link" style="color:#dc2626" data-del-saved="${sp.id}">Remove</button></div></div></div>`).join('')}</div>` : ''}
     </div></aside>`, false);
   $('#keep-shopping')?.addEventListener('click', () => closeOverlay());
   $$('[data-qty-minus]').forEach(button => button.addEventListener('click', () => changeQuantity(Number(button.dataset.qtyMinus), -1)));
   $$('[data-qty-plus]').forEach(button => button.addEventListener('click', () => changeQuantity(Number(button.dataset.qtyPlus), 1)));
+  $$('[data-save-later]').forEach(btn => btn.addEventListener('click', () => {
+    const pid = Number(btn.dataset.saveLater);
+    delete state.cart[pid];
+    if (!state.savedForLater.includes(pid)) state.savedForLater.push(pid);
+    localStorage.setItem('shopnex-saved', JSON.stringify(state.savedForLater));
+    persistCart();
+    openCart();
+    showToast('💾 Item moved to Saved for Later');
+  }));
+  $$('[data-move-cart]').forEach(btn => btn.addEventListener('click', () => {
+    const pid = Number(btn.dataset.moveCart);
+    state.savedForLater = state.savedForLater.filter(x => Number(x) !== pid);
+    localStorage.setItem('shopnex-saved', JSON.stringify(state.savedForLater));
+    addToCart(pid, true);
+    openCart();
+  }));
+  $$('[data-del-saved]').forEach(btn => btn.addEventListener('click', () => {
+    const pid = Number(btn.dataset.delSaved);
+    state.savedForLater = state.savedForLater.filter(x => Number(x) !== pid);
+    localStorage.setItem('shopnex-saved', JSON.stringify(state.savedForLater));
+    openCart();
+  }));
   $$('[data-remove]').forEach(button => button.addEventListener('click', () => { delete state.cart[button.dataset.remove]; persistCart(); openCart(); }));
   $('#checkout-button')?.addEventListener('click', () => {
     if (!state.user) { showToast('Login to complete your order.'); openAuth('login'); return; }
@@ -1857,7 +1962,7 @@ async function openCheckout(rows, subtotal) {
         useWallet: t.walletUsed,
         ...(prescriptionImg ? { prescriptionImg } : {}),
         ...(Number.isFinite(checkoutLat) && Number.isFinite(checkoutLng) ? { customerLat: checkoutLat, customerLng: checkoutLng, customerLocLabel: checkoutGpsLabel } : {}),
-        items: rows.map(row => ({ id: row.product.id, quantity: row.quantity })),
+        items: rows.map(row => ({ id: row.product.id, quantity: row.quantity, variant: state.cartVariants[row.product.id] || '' })),
       }),
     });
     state.cart = {};
@@ -2999,6 +3104,9 @@ function orderRowsHTML(orders, user, forceCustomerView = false) {
               ${order.delivery_otp_active ? `<span class="dp-otp-sent-tag">✓ OTP Sent${order.customer_email_masked ? ` to ${escapeHTML(order.customer_email_masked)}` : ''}</span>` : ''}
             </div>
             <div style="font-size:11px;color:#5b4a20;margin-bottom:7px">Reached the customer? Send a 6-digit OTP to the customer's Gmail, ask them for the code, and verify below to deliver.</div>
+            <label style="display:flex;align-items:center;gap:6px;font-size:11px;font-weight:700;color:#14532d;margin-bottom:7px;cursor:pointer">
+              <input type="checkbox" id="dp-obd-${order.id}" /> 📦 Open Box Delivery (OBD): Package opened &amp; inspected with Customer ✓
+            </label>
             <div class="dp-otp-actions">
               <button type="button" class="button button-amber" style="min-height:34px;padding:0 12px;font-size:11px" data-dp-send-otp="${order.id}">${order.delivery_otp_active ? '↻ Resend OTP to Customer Gmail' : '📧 Send Delivery OTP to Customer Gmail'}</button>
               <input id="dp-otp-input-${order.id}" type="text" inputmode="numeric" maxlength="6" placeholder="6-digit OTP" aria-label="Enter 6-digit customer OTP" />
@@ -3029,6 +3137,7 @@ function orderRowsHTML(orders, user, forceCustomerView = false) {
             <strong>Order #${order.id} · ${formatDate(order.created_at)}</strong>
             ${order.delivery_mode === 'INSTANT' ? '<span class="instant-pill" style="margin-left:6px">⚡ 15-MIN INSTANT</span>' : ''}
             ${order.prescription_img ? '<span class="rx-pill" style="margin-left:4px">℞ Rx Attached</span>' : ''}
+            ${order.obd_checked ? '<span class="instant-pill" style="margin-left:4px">📦 Open Box Verified ✓</span>' : ''}
           </div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             <span class="status-pill">${escapeHTML(order.payment_method || 'COD')}${order.payment_status === 'PAID' ? ' · PAID ✓' : order.payment_status === 'PENDING_VERIFICATION' ? ' · ⏳ VERIFYING UTR' : order.payment_status === 'FAILED' ? ' · ✕ FAILED' : ''}</span>
@@ -3041,7 +3150,7 @@ function orderRowsHTML(orders, user, forceCustomerView = false) {
           </div>
         </div>
         <div class="dp-products-list">
-          ${items.map(i => `<span class="dp-pid-chip"><img src="${escapeHTML(i.image)}" alt="" /> <strong>PID #${i.product_id}</strong> · ${escapeHTML(i.title)} × ${i.quantity}</span>`).join('')}
+          ${items.map(i => `<span class="dp-pid-chip"><img src="${escapeHTML(i.image)}" alt="" /> <strong>PID #${i.product_id}</strong> · ${escapeHTML(i.title)}${i.variant ? ` (${escapeHTML(i.variant)})` : ''} × ${i.quantity}</span>`).join('')}
         </div>
         <div style="font-size:10.5px;color:var(--muted);margin-top:5px">Deliver to: ${escapeHTML([addr.name, addr.line1, addr.city, addr.pincode].filter(Boolean).join(', '))}</div>
         ${order.dp_location_label && order.status !== 'CANCELLED' ? `<div class="cust-live-loc-pill">📍 Current Location: <strong>${escapeHTML(order.dp_location_label)}</strong>${order.dp_eta_mins ? ` · ~${order.dp_eta_mins} mins ETA` : ''}</div>` : ''}
@@ -3199,7 +3308,8 @@ async function openDashboard(tab = 'overview') {
           btn.disabled = true;
           btn.textContent = 'Verifying OTP...';
           try {
-            const res = await api(`/api/orders/${oid}/delivery-otp-verify`, { method: 'POST', body: JSON.stringify({ otp, notes }) });
+            const obdChecked = Boolean($(`#dp-obd-${oid}`, mount)?.checked);
+            const res = await api(`/api/orders/${oid}/delivery-otp-verify`, { method: 'POST', body: JSON.stringify({ otp, notes, obdChecked }) });
             showToast(res.deliveredEmailSent ? `✅ OTP Verified! Order #${oid} delivered & confirmation mail sent to customer!` : `✅ OTP Verified! Order #${oid} delivered successfully!`);
             allOrders = (await api('/api/orders')).orders || [];
             renderOrderMount();
@@ -3818,7 +3928,7 @@ function openProductForm(product = null) {
   const defaultModel = product?.model3d || (restrictedCat === 'Medical & Pharmacy' ? 'medicine' : 'tshirt');
   const existingImgs = Array.isArray(product?.images) && product.images.length ? product.images : (product?.image ? [product.image] : []);
   const slotVals = [0, 1, 2, 3, 4].map(i => existingImgs[i] || '');
-  showOverlay(`<section class="modal" role="dialog" aria-modal="true" aria-label="${editing ? 'Edit' : 'Add'} product"><div class="modal-head"><div><div class="modal-kicker">3D CATALOG STUDIO</div><h2>${editing ? 'Edit Product' : 'Add New 3D Product'}</h2></div><button class="close-button" aria-label="Close">×</button></div><div class="modal-body">${restrictedCat ? `<div style="margin-bottom:10px;padding:9px 12px;border-radius:8px;background:#eff6ff;border:1px solid #93c5fd;font-size:11.5px;color:#1e3a8a">💊 <strong>Medical Seller Account:</strong> Aap sirf <strong>${escapeHTML(restrictedCat)}</strong> ke products hi add/edit kar sakte hain.</div>` : ''}${isSellerUser ? '<div style="margin-bottom:12px;padding:9px 12px;border-radius:8px;background:#fffbeb;border:1px solid #fcd34d;font-size:11.5px;color:#92400e">⏳ <strong>Admin Verification:</strong> Product add ya edit karne par pehle Admin ko dikhega — Admin verify karke live list karega.</div>' : ''}<form class="form-stack" id="product-form"><div class="form-grid"><div class="form-field"><label for="prod-title">Product name</label><input id="prod-title" name="title" required maxlength="120" value="${escapeHTML(product?.title || '')}" /></div><div class="form-field"><label for="prod-brand">Brand</label><input id="prod-brand" name="brand" maxlength="60" value="${escapeHTML(product?.brand || 'SHOPNEX')}" /></div></div><div class="form-field"><label for="prod-description">Description</label><textarea id="prod-description" name="description" required maxlength="1200">${escapeHTML(product?.description || '')}</textarea></div><div class="form-grid"><div class="form-field"><label for="prod-category">Category</label><select id="prod-category" name="category" required>${catChoices.map(category => `<option ${(product?.category || restrictedCat) === category ? 'selected' : ''}>${category}</option>`).join('')}</select></div><div class="form-field"><label for="prod-model3d">3D Model Geometry (Last Slide in Product)</label><select name="model3d" id="prod-model3d">${renderModel3dOptions(defaultModel, restrictedCat)}</select></div></div><div class="form-grid"><div class="form-field"><label for="prod-price">Price (₹)</label><input id="prod-price" name="price" type="number" min="0" step="1" required value="${product?.price ?? ''}" /></div><div class="form-field"><label for="prod-mrp">MRP (₹)</label><input id="prod-mrp" name="mrp" type="number" min="0" step="1" required value="${product?.mrp ?? ''}" /></div></div><div class="form-grid"><div class="form-field"><label for="prod-stock">Stock</label><input id="prod-stock" name="stock" type="number" min="0" step="1" required value="${product?.stock ?? 10}" /></div><div class="form-field"><label for="prod-badge">Badge</label><input id="prod-badge" name="badge" maxlength="30" value="${escapeHTML(product?.badge || '')}" placeholder="NEW, BESTSELLER..." /></div></div><div class="form-grid"><label style="display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;cursor:pointer"><input type="checkbox" name="isInstant" ${product?.is_instant ? 'checked' : ''} /> ⚡ 15-Min Instant Delivery</label><label style="display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;cursor:pointer"><input type="checkbox" name="requiresRx" ${product?.requires_rx ? 'checked' : ''} /> ℞ Requires Rx Prescription</label></div><div class="form-field"><label for="prod-inst-mins">Instant ETA (Minutes)</label><input id="prod-inst-mins" name="instantMins" type="number" min="5" max="60" value="${Number(product?.instant_mins || 15)}" /></div><div class="form-field"><label>Product Real Photos (1 Required + Up to 4 More — Paste URL or Upload Photo)</label><div class="img-slots-wrap">${slotVals.map((val, idx) => `<div class="img-slot-row"><img class="img-slot-thumb" data-slot-preview="${idx}" src="${escapeHTML(val || '/favicon.svg?v=20261219-logo3')}" alt="" /><input name="imgSlot${idx}" data-slot-input="${idx}" ${idx === 0 ? 'required' : ''} value="${escapeHTML(val)}" placeholder="${idx === 0 ? 'Photo 1 (Main Real Photo URL or Upload)...' : `Photo ${idx + 1} (Optional URL or Upload)...`}" /><input type="file" accept="image/*" hidden data-slot-file="${idx}" /><button type="button" class="img-slot-upload" data-slot-pick="${idx}">📷 Upload</button></div>`).join('')}</div></div><div class="form-error" id="product-error"></div><button class="button button-lime full-button" type="submit">${isSellerUser ? (editing ? 'Save & Send for Admin Review' : 'Submit for Admin Approval') : (editing ? 'Save Changes' : 'Publish 3D Product')} →</button></form></div></section>`, true);
+  showOverlay(`<section class="modal" role="dialog" aria-modal="true" aria-label="${editing ? 'Edit' : 'Add'} product"><div class="modal-head"><div><div class="modal-kicker">3D CATALOG STUDIO</div><h2>${editing ? 'Edit Product' : 'Add New 3D Product'}</h2></div><button class="close-button" aria-label="Close">×</button></div><div class="modal-body">${restrictedCat ? `<div style="margin-bottom:10px;padding:9px 12px;border-radius:8px;background:#eff6ff;border:1px solid #93c5fd;font-size:11.5px;color:#1e3a8a">💊 <strong>Medical Seller Account:</strong> Aap sirf <strong>${escapeHTML(restrictedCat)}</strong> ke products hi add/edit kar sakte hain.</div>` : ''}${isSellerUser ? '<div style="margin-bottom:12px;padding:9px 12px;border-radius:8px;background:#fffbeb;border:1px solid #fcd34d;font-size:11.5px;color:#92400e">⏳ <strong>Admin Verification:</strong> Product add ya edit karne par pehle Admin ko dikhega — Admin verify karke live list karega.</div>' : ''}<form class="form-stack" id="product-form"><div class="form-grid"><div class="form-field"><label for="prod-title">Product name</label><input id="prod-title" name="title" required maxlength="120" value="${escapeHTML(product?.title || '')}" /></div><div class="form-field"><label for="prod-brand">Brand</label><input id="prod-brand" name="brand" maxlength="60" value="${escapeHTML(product?.brand || 'SHOPNEX')}" /></div></div><div class="form-field"><label for="prod-description">Description</label><textarea id="prod-description" name="description" required maxlength="1200">${escapeHTML(product?.description || '')}</textarea></div><div class="form-grid"><div class="form-field"><label for="prod-category">Category</label><select id="prod-category" name="category" required>${catChoices.map(category => `<option ${(product?.category || restrictedCat) === category ? 'selected' : ''}>${category}</option>`).join('')}</select></div><div class="form-field"><label for="prod-model3d">3D Model Geometry (Last Slide in Product)</label><select name="model3d" id="prod-model3d">${renderModel3dOptions(defaultModel, restrictedCat)}</select></div></div><div class="form-grid"><div class="form-field"><label for="prod-price">Price (₹)</label><input id="prod-price" name="price" type="number" min="0" step="1" required value="${product?.price ?? ''}" /></div><div class="form-field"><label for="prod-mrp">MRP (₹)</label><input id="prod-mrp" name="mrp" type="number" min="0" step="1" required value="${product?.mrp ?? ''}" /></div></div><div class="form-grid"><div class="form-field"><label for="prod-stock">Stock</label><input id="prod-stock" name="stock" type="number" min="0" step="1" required value="${product?.stock ?? 10}" /></div><div class="form-field"><label for="prod-badge">Badge</label><input id="prod-badge" name="badge" maxlength="30" value="${escapeHTML(product?.badge || '')}" placeholder="NEW, BESTSELLER..." /></div></div><div class="form-field"><label for="prod-variants">Size / Storage Variants (Comma-separated, e.g. S, M, L, XL or 128GB, 256GB)</label><input id="prod-variants" name="variants" value="${escapeHTML(Array.isArray(product?.variants) ? product.variants.join(', ') : '')}" placeholder="Optional: S, M, L, XL" /></div><div class="form-grid"><label style="display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;cursor:pointer"><input type="checkbox" name="isInstant" ${product?.is_instant ? 'checked' : ''} /> ⚡ 15-Min Instant Delivery</label><label style="display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;cursor:pointer"><input type="checkbox" name="requiresRx" ${product?.requires_rx ? 'checked' : ''} /> ℞ Requires Rx Prescription</label></div><div class="form-field"><label for="prod-inst-mins">Instant ETA (Minutes)</label><input id="prod-inst-mins" name="instantMins" type="number" min="5" max="60" value="${Number(product?.instant_mins || 15)}" /></div><div class="form-field"><label>Product Real Photos (1 Required + Up to 4 More — Paste URL or Upload Photo)</label><div class="img-slots-wrap">${slotVals.map((val, idx) => `<div class="img-slot-row"><img class="img-slot-thumb" data-slot-preview="${idx}" src="${escapeHTML(val || '/favicon.svg?v=20261219-logo3')}" alt="" /><input name="imgSlot${idx}" data-slot-input="${idx}" ${idx === 0 ? 'required' : ''} value="${escapeHTML(val)}" placeholder="${idx === 0 ? 'Photo 1 (Main Real Photo URL or Upload)...' : `Photo ${idx + 1} (Optional URL or Upload)...`}" /><input type="file" accept="image/*" hidden data-slot-file="${idx}" /><button type="button" class="img-slot-upload" data-slot-pick="${idx}">📷 Upload</button></div>`).join('')}</div></div><div class="form-error" id="product-error"></div><button class="button button-lime full-button" type="submit">${isSellerUser ? (editing ? 'Save & Send for Admin Review' : 'Submit for Admin Approval') : (editing ? 'Save Changes' : 'Publish 3D Product')} →</button></form></div></section>`, true);
   $$('[data-slot-input]').forEach(inp => inp.addEventListener('input', () => {
     const idx = inp.dataset.slotInput;
     const prev = $(`[data-slot-preview="${idx}"]`);
@@ -3841,7 +3951,7 @@ function openProductForm(product = null) {
     event.preventDefault(); const button = $('#product-form button[type="submit"]'); button.disabled = true;
     const fd = Object.fromEntries(new FormData(event.currentTarget).entries());
     const images = [0, 1, 2, 3, 4].map(i => (fd[`imgSlot${i}`] || '').trim()).filter(Boolean);
-    const body = { ...fd, images, image: images[0] || '', price: Number(fd.price), mrp: Number(fd.mrp), stock: Number(fd.stock), isInstant: Boolean(fd.isInstant), requiresRx: Boolean(fd.requiresRx), instantMins: Number(fd.instantMins || 15) };
+    const body = { ...fd, images, image: images[0] || '', variants: String(fd.variants || '').split(',').map(v => v.trim()).filter(Boolean), price: Number(fd.price), mrp: Number(fd.mrp), stock: Number(fd.stock), isInstant: Boolean(fd.isInstant), requiresRx: Boolean(fd.requiresRx), instantMins: Number(fd.instantMins || 15) };
     try {
       const res = await api(editing ? `/api/products/${product.id}` : '/api/products', { method: editing ? 'PUT' : 'POST', body: JSON.stringify(body) });
       showToast(res.approvalStatus === 'PENDING' ? '⏳ Product submitted for Admin approval!' : (editing ? 'Product updated.' : 'Product is live with 3D view!')); openDashboard('products'); loadProducts();

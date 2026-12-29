@@ -764,6 +764,7 @@ async function openProductModal(product = null, sellersList = null) {
             </div>
             <div class="field"><label>Badge (Optional)</label><input name="badge" value="${esc(product?.badge || '')}" placeholder="BESTSELLER, NEW..." /></div>
           </div>
+          <div class="field"><label>Size / Storage Variants (Comma-separated, e.g. S, M, L, XL or 128GB, 256GB)</label><input name="variants" value="${esc(Array.isArray(product?.variants) ? product.variants.join(', ') : '')}" placeholder="Optional: S, M, L, XL" /></div>
           <div class="field">
             <label>Real Product Photos (1 Required + Up to 4 More — URL or Upload)</label>
             <div class="img-slots-wrap">
@@ -830,6 +831,7 @@ async function openProductModal(product = null, sellersList = null) {
     body.isInstant = Boolean(fd.isInstant);
     body.requiresRx = Boolean(fd.requiresRx);
     body.instantMins = Number(fd.instantMins || 15);
+    body.variants = String(fd.variants || '').split(',').map(v => v.trim()).filter(Boolean);
     if (needsReview) body.approve = true;
     try {
       await api(editing ? `/api/products/${product.id}` : '/api/products', { method: editing ? 'PUT' : 'POST', body: JSON.stringify(body) });

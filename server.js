@@ -292,7 +292,29 @@ addColumnIfMissing('users', 'wallet_balance', 'REAL NOT NULL DEFAULT 0');
 addColumnIfMissing('users', 'allowed_category', "TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('users', 'referral_code', "TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('users', 'referred_by', 'INTEGER');
+addColumnIfMissing('products', 'variants_json', "TEXT NOT NULL DEFAULT '[]'");
+addColumnIfMissing('order_items', 'variant', "TEXT NOT NULL DEFAULT ''");
+addColumnIfMissing('orders', 'obd_checked', 'INTEGER NOT NULL DEFAULT 0');
 addColumnIfMissing('reviews', 'images_json', "TEXT NOT NULL DEFAULT '[]'");
+db.exec(`CREATE TABLE IF NOT EXISTS product_questions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  product_id INTEGER NOT NULL,
+  user_id INTEGER NOT NULL,
+  user_name TEXT NOT NULL,
+  question TEXT NOT NULL,
+  answer TEXT NOT NULL DEFAULT '',
+  answered_by TEXT NOT NULL DEFAULT '',
+  answered_role TEXT NOT NULL DEFAULT '',
+  answered_at TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS wishlists (
+  user_id INTEGER NOT NULL,
+  product_id INTEGER NOT NULL,
+  saved_price REAL NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id, product_id)
+);`);
 db.exec(`CREATE TABLE IF NOT EXISTS referrals (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   referrer_id INTEGER NOT NULL,
@@ -1270,6 +1292,10 @@ const productFields = (body) => {
   const rawMins = Number(body.instantMins ?? body.instant_mins ?? 15);
   const instant_mins = Number.isFinite(rawMins) && rawMins >= 5 && rawMins <= 90 ? Math.round(rawMins) : 15;
   const requires_rx = (body.requiresRx === true || body.requiresRx === 'true' || body.requiresRx === 'on' || Number(body.requires_rx) === 1) ? 1 : 0;
+  const rawVars = Array.isArray(body.variants)
+    ? body.variants
+    : String(body.variants || '').split(',').map(v => v.trim()).filter(Boolean);
+  const variants = [...new Set(rawVars.map(v => text(v, 32)).filter(Boolean))].slice(0, 12);
   return {
     title: text(body.title, 120),
     brand: text(body.brand, 60) || 'SHOPNEX',
@@ -1280,6 +1306,7 @@ const productFields = (body) => {
     stock: Math.floor(Number(body.stock)),
     image: images[0] || cleanImageStr(body.image),
     images,
+    variants,
     badge: text(body.badge, 30),
     model3d: text(body.model3d, 30) || inferModel3d(body.category, body.title),
     assured: body.assured === false ? 0 : 1,
@@ -1308,9 +1335,14 @@ const productRow = (row) => {
   for (const img of extraImages) {
     if (!images.includes(img) && images.length < 5) images.push(img);
   }
+  const savedVariants = safeParseArray(row.variants_json, []).filter(x => typeof x === 'string' && x.trim());
+  const variants = savedVariants.length
+    ? savedVariants
+    : (row.category === 'Fashion' ? ['S', 'M', 'L', 'XL'] : (row.category === 'Mobiles & Tech' && (row.model3d === 'phone' || row.model3d === 'tablet') ? ['128GB', '256GB', '512GB'] : []));
   return {
     ...row,
     images,
+    variants,
     rating: Number(row.rating),
     price: Number(row.price),
     mrp: Number(row.mrp),
@@ -1669,7 +1701,7 @@ async function api(req, res, url) {
     const term = text(url.searchParams.get('q') || '', 90);
     const category = text(url.searchParams.get('category') || '', 60);
     const instantOnly = url.searchParams.get('instant') === '1' ? 1 : 0;
-    const rows = db.prepare(`SELECT id,title,brand,description,price,mrp,category,rating,reviews,stock,image,images_json,badge,model3d,colors_json,specs_json,highlights_json,assured,is_instant,instant_mins,requires_rx,flipkart_url,delivery_charge,approval_status,review_note
+    const rows = db.prepare(`SELECT id,title,brand,description,price,mrp,category,rating,reviews,stock,image,images_json,variants_json,badge,model3d,colors_json,specs_json,highlights_json,assured,is_instant,instant_mins,requires_rx,flipkart_url,delivery_charge,approval_status,review_note
       FROM products WHERE is_active=1 AND COALESCE(approval_status,'APPROVED')='APPROVED' AND (?=0 OR COALESCE(is_instant,0)=1) AND (?='' OR category=?) AND (?='' OR title LIKE ? OR description LIKE ? OR category LIKE ? OR brand LIKE ?)
       ORDER BY created_at DESC,id`).all(instantOnly, category, category, term, `%${term}%`, `%${term}%`, `%${term}%`, `%${term}%`);
     return sendJson(res, 200, {
@@ -1681,12 +1713,72 @@ async function api(req, res, url) {
   const singleProductMatch = path.match(/^\/api\/products\/(\d+)$/);
   if (singleProductMatch && method === 'GET') {
     const id = Number(singleProductMatch[1]);
-    const row = db.prepare(`SELECT id,title,brand,description,price,mrp,category,rating,reviews,stock,image,images_json,badge,model3d,colors_json,specs_json,highlights_json,assured,is_instant,instant_mins,requires_rx,flipkart_url,delivery_charge,approval_status,review_note
+    const row = db.prepare(`SELECT id,title,brand,description,price,mrp,category,rating,reviews,stock,image,images_json,variants_json,badge,model3d,colors_json,specs_json,highlights_json,assured,is_instant,instant_mins,requires_rx,flipkart_url,delivery_charge,approval_status,review_note
       FROM products WHERE id=? AND is_active=1 AND COALESCE(approval_status,'APPROVED')='APPROVED'`).get(id);
     if (!row) return fail(res, 404, 'Product not found.');
     const reviews = db.prepare('SELECT id,user_name,rating,title,comment,images_json,verified_purchase,created_at FROM reviews WHERE product_id=? ORDER BY created_at DESC LIMIT 30').all(id)
       .map(r => ({ ...r, images: safeParseArray(r.images_json) }));
-    return sendJson(res, 200, { product: productRow(row), reviews });
+    const questions = db.prepare('SELECT id,user_name,question,answer,answered_by,answered_role,answered_at,created_at FROM product_questions WHERE product_id=? ORDER BY id DESC LIMIT 30').all(id);
+    return sendJson(res, 200, { product: productRow(row), reviews, questions });
+  }
+
+  const qaPostMatch = path.match(/^\/api\/products\/(\d+)\/questions$/);
+  if (qaPostMatch && method === 'POST') {
+    const authUser = getAuth(req);
+    if (!authUser) return fail(res, 401, 'Please sign in to ask a question.');
+    const pid = Number(qaPostMatch[1]);
+    const prod = db.prepare('SELECT id,title,seller_id FROM products WHERE id=? AND is_active=1').get(pid);
+    if (!prod) return fail(res, 404, 'Product not found.');
+    const body = await readBody(req);
+    const question = text(body.question, 300);
+    if (question.length < 5) return fail(res, 400, 'Please enter a clear question (at least 5 characters).');
+    const r = db.prepare('INSERT INTO product_questions(product_id,user_id,user_name,question) VALUES(?,?,?,?)')
+      .run(pid, authUser.id, authUser.name, question);
+    notifyRoles(['admin', 'manager'], {
+      type: 'QA',
+      title: `❓ New Product Question on ${prod.title}`,
+      message: `${authUser.name} asked: "${question}"`,
+      linkTab: 'products',
+    });
+    return sendJson(res, 201, { ok: true, id: r.lastInsertRowid });
+  }
+
+  const qaAnsMatch = path.match(/^\/api\/questions\/(\d+)\/answer$/);
+  if (qaAnsMatch && method === 'POST') {
+    const authUser = getAuth(req);
+    if (!authUser) return fail(res, 401, 'Sign in to answer this question.');
+    const qid = Number(qaAnsMatch[1]);
+    const qRow = db.prepare('SELECT id,product_id,user_id,question FROM product_questions WHERE id=?').get(qid);
+    if (!qRow) return fail(res, 404, 'Question not found.');
+    const body = await readBody(req);
+    const answer = text(body.answer, 400);
+    if (answer.length < 2) return fail(res, 400, 'Enter an answer.');
+    const nowIso = new Date().toISOString();
+    db.prepare('UPDATE product_questions SET answer=?,answered_by=?,answered_role=?,answered_at=? WHERE id=?')
+      .run(answer, authUser.name, authUser.role, nowIso, qid);
+    if (qRow.user_id !== authUser.id) {
+      notifyUsers([qRow.user_id], {
+        type: 'QA',
+        title: `💬 Your Product Question Was Answered!`,
+        message: `${authUser.name} answered: "${answer}"`,
+        linkTab: 'overview',
+      });
+    }
+    return sendJson(res, 200, { ok: true });
+  }
+
+  if (path === '/api/wishlist/sync' && method === 'POST') {
+    const authUser = getAuth(req);
+    if (!authUser) return fail(res, 401, 'Sign in to sync wishlist.');
+    const body = await readBody(req);
+    const ids = Array.isArray(body.productIds) ? [...new Set(body.productIds.map(Number).filter(n => Number.isInteger(n) && n > 0))].slice(0, 60) : [];
+    db.prepare('DELETE FROM wishlists WHERE user_id=?').run(authUser.id);
+    const insWish = db.prepare('INSERT OR IGNORE INTO wishlists(user_id,product_id,saved_price) VALUES(?,?,?)');
+    for (const pid of ids) {
+      const pRow = db.prepare('SELECT price FROM products WHERE id=?').get(pid);
+      if (pRow) insWish.run(authUser.id, pid, Number(pRow.price));
+    }
+    return sendJson(res, 200, { ok: true, count: ids.length });
   }
 
   const reviewMatch = path.match(/^\/api\/products\/(\d+)\/reviews$/);
@@ -2291,7 +2383,12 @@ async function api(req, res, url) {
       const body = await readBody(req);
       const stock = Math.floor(Number(body.stock));
       if (!Number.isInteger(stock) || stock < 0) return fail(res, 400, 'Stock must be 0 or higher.');
+      const before = db.prepare('SELECT title,stock FROM products WHERE id=?').get(id);
       const resUpdate = db.prepare('UPDATE products SET stock=? WHERE id=?').run(stock, id);
+      if (resUpdate.changes && before && Number(before.stock) <= 0 && stock > 0) {
+        const watchers = db.prepare('SELECT user_id FROM wishlists WHERE product_id=?').all(id).map(w => w.user_id);
+        if (watchers.length) notifyUsers(watchers, { type: 'WISHLIST', title: `📦 Back in Stock: ${before.title}`, message: 'Your wishlisted product is back in stock — order before it sells out!', linkTab: 'overview' });
+      }
       return resUpdate.changes ? sendJson(res, 200, { ok: true }) : fail(res, 404, 'Product not found.');
     }
 
@@ -2519,10 +2616,12 @@ async function api(req, res, url) {
     const wantWallet = body.useWallet === true || Number(body.useWallet) > 0 || requestedMethod === 'WALLET';
     if (!Array.isArray(body.items) || !body.items.length || body.items.length > 50) return fail(res, 400, 'Your cart is empty or too large.');
     const quantities = new Map();
+    const variantsMap = new Map();
     for (const item of body.items) {
       const id = Number(item.id), quantity = Math.floor(Number(item.quantity));
       if (!Number.isInteger(id) || !Number.isInteger(quantity) || quantity < 1 || quantity > 20) return fail(res, 400, 'One of the item quantities is invalid.');
       quantities.set(id, (quantities.get(id) || 0) + quantity);
+      if (item.variant) variantsMap.set(id, text(item.variant, 32));
     }
     try {
       db.exec('BEGIN IMMEDIATE');
@@ -2611,9 +2710,9 @@ async function api(req, res, url) {
       if (coupon.referralId) {
         db.prepare('UPDATE referrals SET is_used=1, used_order_id=? WHERE id=?').run(orderId, coupon.referralId);
       }
-      const insertItem = db.prepare('INSERT INTO order_items(order_id,product_id,title,image,price,quantity) VALUES(?,?,?,?,?,?)');
+      const insertItem = db.prepare('INSERT INTO order_items(order_id,product_id,title,image,price,quantity,variant) VALUES(?,?,?,?,?,?,?)');
       const updateStock = db.prepare('UPDATE products SET stock=stock-? WHERE id=?');
-      for (const item of lines) { insertItem.run(orderId, item.id, item.title, item.image, item.price, item.quantity); updateStock.run(item.quantity, item.id); }
+      for (const item of lines) { insertItem.run(orderId, item.id, item.title, item.image, item.price, item.quantity, variantsMap.get(item.id) || ''); updateStock.run(item.quantity, item.id); }
       db.prepare('UPDATE users SET super_coins=MAX(0, super_coins - ? + 25) WHERE id=?').run(coinsUsed, user.id);
       let updatedWalletBalance = cashWalletBal;
       if (walletUsed > 0) {
@@ -2801,7 +2900,7 @@ async function api(req, res, url) {
     });
     return sendJson(res, 200, { ok: true });
   }
-  async function completeDeliveryWithOtp({ order, otp, notes, actorName, actorId }) {
+  async function completeDeliveryWithOtp({ order, otp, notes, obdChecked = false, actorName, actorId }) {
     const cleanOtp = String(otp || '').trim();
     if (!/^\d{6}$/.test(cleanOtp)) {
       throw Object.assign(new Error('Enter the 6-digit Delivery OTP from the customer.'), { status: 400 });
@@ -2823,12 +2922,12 @@ async function api(req, res, url) {
     }
     deliveryOtpAttempts.delete(order.id);
     const nowIso = new Date().toISOString();
-    const label = 'Delivered · Customer OTP Verified at Doorstep';
-    const noteText = notes || 'Handover confirmed via Customer Gmail OTP';
-    db.prepare(`UPDATE orders SET delivery_partner_id=COALESCE(delivery_partner_id,?), status='DELIVERED', delivery_notes=?,
+    const label = obdChecked ? 'Delivered · Open Box Inspected & OTP Verified' : 'Delivered · Customer OTP Verified at Doorstep';
+    const noteText = notes || (obdChecked ? 'Open Box Delivery inspected & confirmed via OTP' : 'Handover confirmed via Customer Gmail OTP');
+    db.prepare(`UPDATE orders SET delivery_partner_id=COALESCE(delivery_partner_id,?), status='DELIVERED', delivery_notes=?, obd_checked=?,
       dp_lat=dest_lat, dp_lng=dest_lng, dp_location_label=?, dp_eta_mins=0, dp_updated_at=?, delivered_at=?,
       delivery_otp_hash='', delivery_otp_expires=0, delivery_otp_preview='' WHERE id=?`)
-      .run(actorId, noteText, label, nowIso, nowIso, order.id);
+      .run(actorId, noteText, obdChecked ? 1 : 0, label, nowIso, nowIso, order.id);
     recordTrackingEvent({
       orderId: order.id,
       status: 'DELIVERED',
@@ -2959,8 +3058,9 @@ async function api(req, res, url) {
     if (order.status === 'CANCELLED') return fail(res, 409, 'Cannot deliver a cancelled order.');
     const body = await readBody(req);
     const notes = text(body.notes, 240);
+    const obdChecked = Boolean(body.obdChecked);
     try {
-      const done = await completeDeliveryWithOtp({ order, otp: body.otp, notes, actorName: user.name, actorId: user.role === 'delivery' ? user.id : null });
+      const done = await completeDeliveryWithOtp({ order, otp: body.otp, notes, obdChecked, actorName: user.name, actorId: user.role === 'delivery' ? user.id : null });
       return sendJson(res, 200, { ok: true, status: 'DELIVERED', ...done });
     } catch (err) {
       return fail(res, err.status || 400, err.message);
@@ -3568,8 +3668,8 @@ async function api(req, res, url) {
       const initialApproval = isSellerSubmission ? 'PENDING' : 'APPROVED';
       const dcVal = p.delivery_charge === null ? null : Math.round(p.delivery_charge);
       const imagesJson = JSON.stringify(p.images);
-      const result = db.prepare(`INSERT INTO products(seller_id,title,brand,description,price,mrp,category,stock,image,images_json,badge,model3d,assured,is_instant,instant_mins,requires_rx,flipkart_url,delivery_charge,is_active,approval_status,review_note)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(owner, p.title, p.brand, p.description, p.price, p.mrp, p.category, p.stock, p.image, imagesJson, p.badge, p.model3d, p.assured, p.is_instant, p.instant_mins, p.requires_rx, p.flipkart_url, dcVal, initialActive, initialApproval, '');
+      const result = db.prepare(`INSERT INTO products(seller_id,title,brand,description,price,mrp,category,stock,image,images_json,variants_json,badge,model3d,assured,is_instant,instant_mins,requires_rx,flipkart_url,delivery_charge,is_active,approval_status,review_note)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(owner, p.title, p.brand, p.description, p.price, p.mrp, p.category, p.stock, p.image, imagesJson, JSON.stringify(p.variants), p.badge, p.model3d, p.assured, p.is_instant, p.instant_mins, p.requires_rx, p.flipkart_url, dcVal, initialActive, initialApproval, '');
       if (isSellerSubmission) {
         notifyRoles(['admin', 'manager'], {
           type: 'PRODUCT',
@@ -3580,7 +3680,7 @@ async function api(req, res, url) {
       }
       return sendJson(res, 201, { id: result.lastInsertRowid, approvalStatus: initialApproval });
     }
-    const id = Number(productMatch[1]); const existing = db.prepare("SELECT seller_id,category,is_active,COALESCE(approval_status,'APPROVED') AS approval_status,review_note FROM products WHERE id=?").get(id);
+    const id = Number(productMatch[1]); const existing = db.prepare("SELECT seller_id,category,price,stock,is_active,COALESCE(approval_status,'APPROVED') AS approval_status,review_note FROM products WHERE id=?").get(id);
     if (!existing) return fail(res, 404, 'Product not found.');
     if (!canManageAnyProduct(user) && existing.seller_id !== user.id) return fail(res, 403, 'You can only manage your own products.');
     if (!canManageAnyProduct(user) && user.role === 'seller' && user.allowed_category && (existing.category !== user.allowed_category || p.category !== user.allowed_category)) {
@@ -3605,8 +3705,21 @@ async function api(req, res, url) {
     }
     const dcVal = p.delivery_charge === null ? null : Math.round(p.delivery_charge);
     const imagesJson = JSON.stringify(p.images);
-    db.prepare(`UPDATE products SET seller_id=?,title=?,brand=?,description=?,price=?,mrp=?,category=?,stock=?,image=?,images_json=?,badge=?,model3d=?,assured=?,is_instant=?,instant_mins=?,requires_rx=?,flipkart_url=?,delivery_charge=?,is_active=?,approval_status=?,review_note=? WHERE id=?`)
-      .run(nextSellerId, p.title, p.brand, p.description, p.price, p.mrp, p.category, p.stock, p.image, imagesJson, p.badge, p.model3d, p.assured, p.is_instant, p.instant_mins, p.requires_rx, p.flipkart_url, dcVal, nextActive, nextApproval, nextNote, id);
+    db.prepare(`UPDATE products SET seller_id=?,title=?,brand=?,description=?,price=?,mrp=?,category=?,stock=?,image=?,images_json=?,variants_json=?,badge=?,model3d=?,assured=?,is_instant=?,instant_mins=?,requires_rx=?,flipkart_url=?,delivery_charge=?,is_active=?,approval_status=?,review_note=? WHERE id=?`)
+      .run(nextSellerId, p.title, p.brand, p.description, p.price, p.mrp, p.category, p.stock, p.image, imagesJson, JSON.stringify(p.variants), p.badge, p.model3d, p.assured, p.is_instant, p.instant_mins, p.requires_rx, p.flipkart_url, dcVal, nextActive, nextApproval, nextNote, id);
+    if (nextActive && nextApproval === 'APPROVED') {
+      if (p.price < Number(existing.price)) {
+        const watchers = db.prepare('SELECT user_id FROM wishlists WHERE product_id=? AND saved_price > ?').all(id, p.price).map(w => w.user_id);
+        if (watchers.length) {
+          notifyUsers(watchers, { type: 'WISHLIST', title: `💸 Price Drop Alert: ${p.title}`, message: `Dropped from ₹${existing.price} to ₹${p.price}!`, linkTab: 'overview' });
+          db.prepare('UPDATE wishlists SET saved_price=? WHERE product_id=?').run(p.price, id);
+        }
+      }
+      if (Number(existing.stock) <= 0 && p.stock > 0) {
+        const watchers = db.prepare('SELECT user_id FROM wishlists WHERE product_id=?').all(id).map(w => w.user_id);
+        if (watchers.length) notifyUsers(watchers, { type: 'WISHLIST', title: `📦 Back in Stock: ${p.title}`, message: 'Your wishlisted item is back in stock!', linkTab: 'overview' });
+      }
+    }
     return sendJson(res, 200, { ok: true, approvalStatus: nextApproval });
   }
   return fail(res, 404, 'API route not found.');
