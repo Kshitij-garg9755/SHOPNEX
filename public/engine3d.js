@@ -328,24 +328,27 @@ function getModelParts(modelType) {
     });
   };
 
-  // Chamfered Studio Turntable Pedestal
-  add(buildLathe([[0, -1.19], [1.30, -1.19], [1.28, -1.14], [1.22, -1.13], [0, -1.13]], 48), [0, 0, 0], [0,0,0], [1,1,1], 'pedestal', 36, [0, -0.5, 0]);
-  add(buildTorus(1.19, 0.016, 48, 10), [0, -1.13, 0], [Math.PI / 2, 0, 0], [1,1,1], 'glow', 100, [0, -0.5, 0]);
+  // Dark Obsidian Glass Studio Turntable
+  add(buildLathe([[0, -1.19], [1.26, -1.19], [1.24, -1.15], [1.20, -1.14], [0, -1.14]], 48), [0, 0, 0], [0,0,0], [1,1,1], 'pedestal', 64, [0, -0.5, 0]);
+  add(buildTorus(1.19, 0.010, 48, 10), [0, -1.14, 0], [Math.PI / 2, 0, 0], [1,1,1], 'metal', 100, [0, -0.5, 0]);
 
   switch (modelType) {
     case 'headphones': {
-      // Headband arch
-      add(buildTorus(0.72, 0.085, 28, 14, Math.PI * 1.06), [0, 0.22, 0], [0, 0, -0.09], [1,1,1], 'primary', 64, [0, 0.75, 0]);
-      add(buildTorus(0.65, 0.06, 24, 12, Math.PI * 0.7), [0, 0.22, 0], [0, 0, 0.48], [1,1,1], 'dark', 16, [0, 0.55, 0]);
-      // Metallic yokes
-      add(buildCylinder(0.038, 0.038, 0.46, 16), [-0.71, 0.02, 0], [0, 0, 0.12], [1,1,1], 'metal', 96, [-0.5, 0.2, 0]);
-      add(buildCylinder(0.038, 0.038, 0.46, 16), [0.71, 0.02, 0], [0, 0, -0.12], [1,1,1], 'metal', 96, [0.5, 0.2, 0]);
-      // Left & Right Earcups + Cushions + Glowing LED rings
+      // Sony XM5 / AirPods Max Studio Headphones — Matte Leather + Brushed Stainless Steel
+      add(buildTorus(0.72, 0.072, 36, 16, Math.PI * 1.06), [0, 0.24, 0], [0, 0, -0.09], [1,1,1], 'dark', 42, [0, 0.75, 0]);
+      add(buildTorus(0.65, 0.052, 32, 14, Math.PI * 0.72), [0, 0.24, 0], [0, 0, 0.44], [1,1,1], 'rubber', 18, [0, 0.55, 0]);
       for (const side of [-1, 1]) {
-        add(buildCylinder(0.36, 0.34, 0.16, 28), [side * 0.72, -0.34, 0], [0, 0, side * Math.PI / 2], [1,1,1], 'primary', 68, [side * 0.8, -0.1, 0]);
-        add(buildCylinder(0.34, 0.34, 0.14, 28), [side * 0.58, -0.34, 0], [0, 0, side * Math.PI / 2], [1,1,1], 'dark', 12, [side * 0.55, -0.1, 0]);
-        add(buildTorus(0.27, 0.022, 28, 10), [side * 0.81, -0.34, 0], [0, Math.PI / 2, 0], [1,1,1], 'glow', 110, [side * 1.0, -0.1, 0]);
-        add(buildCylinder(0.18, 0.18, 0.04, 24), [side * 0.81, -0.34, 0], [0, 0, side * Math.PI / 2], [1,1,1], 'metal', 100, [side * 1.1, -0.1, 0]);
+        // Telescoping brushed stainless steel stems
+        add(buildLathe([[0.028, -0.26], [0.034, -0.22], [0.034, 0.22], [0.042, 0.26]], 20), [side * 0.71, 0.02, 0], [0, 0, side * -0.10], [1,1,1], 'metal', 112, [side * 0.55, 0.2, 0]);
+        // Sculpted Lathe Earcup Outer Shell
+        add(buildLathe([[0, -0.10], [0.24, -0.10], [0.35, -0.05], [0.37, 0.05], [0.34, 0.09], [0, 0.09]], 36), [side * 0.72, -0.34, 0], [0, 0, side * -Math.PI / 2], [1, 1, 1.14], 'primary', 76, [side * 0.85, -0.1, 0]);
+        // Soft Memory-Foam Leather Cushion
+        add(buildTorus(0.27, 0.088, 32, 16), [side * 0.58, -0.34, 0], [0, Math.PI / 2, 0], [1.12, 1, 1], 'rubber', 20, [side * 0.55, -0.1, 0]);
+        // Brushed Aluminum Acoustic Trim & Center Cap
+        add(buildTorus(0.24, 0.014, 32, 10), [side * 0.825, -0.34, 0], [0, Math.PI / 2, 0], [1.12, 1, 1], 'metal', 115, [side * 1.02, -0.1, 0]);
+        add(buildCylinder(0.14, 0.14, 0.025, 28), [side * 0.82, -0.34, 0], [0, 0, side * Math.PI / 2], [1, 1, 1.1], 'metal', 110, [side * 1.1, -0.1, 0]);
+        // Subtle power LED dot on right earcup
+        if (side === 1) add(buildSphere(0.018, 10, 8), [0.76, -0.58, 0.16], [0,0,0], [1,1,1], 'glow', 100, [0.9, -0.3, 0.2]);
       }
       break;
     }
@@ -823,6 +826,12 @@ const FRAG_SRC = `
     return mix(env, vec3(dot(env, vec3(0.299, 0.587, 0.114))), rough * 0.45);
   }
 
+  float D_GGX(float NoH, float a) {
+    float a2 = a * a;
+    float d = (NoH * NoH) * (a2 - 1.0) + 1.0;
+    return a2 / max(3.14159 * d * d, 0.001);
+  }
+
   vec3 aces(vec3 x) {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
   }
@@ -831,34 +840,37 @@ const FRAG_SRC = `
     vec3 N = normalize(vNormal);
     vec3 V = normalize(uCameraPos - vWorldPos);
     vec3 R = reflect(-V, N);
-    vec3 L1 = normalize(vec3(2.8, 4.4, 3.6));
-    vec3 L2 = normalize(vec3(-3.4, 1.8, -2.5));
-    vec3 L3 = normalize(vec3(0.2, -2.5, 1.8));
+    float NoV = max(dot(N, V), 0.001);
+
+    vec3 L1 = normalize(vec3(2.8, 4.6, 3.8));
+    vec3 L2 = normalize(vec3(-3.6, 1.8, -2.2));
+    vec3 L3 = normalize(vec3(0.1, -2.8, 1.6));
     float diff1 = max(dot(N, L1), 0.0);
-    float diff2 = max(dot(N, L2), 0.0) * 0.45;
-    float bounce = max(dot(N, L3), 0.0) * 0.18;
+    float diff2 = max(dot(N, L2), 0.0) * 0.38;
+    float bounce = max(dot(N, L3), 0.0) * 0.14;
     float hemi = N.y * 0.5 + 0.5;
-    vec3 hemiAmb = mix(vec3(0.14, 0.13, 0.16), vec3(0.38, 0.44, 0.54), hemi);
+    vec3 hemiAmb = mix(vec3(0.05, 0.06, 0.08), vec3(0.24, 0.28, 0.36), hemi);
+
+    float micro = (sin(vLocalPos.x * 140.0) * cos(vLocalPos.z * 140.0)) * 0.035 * uRoughness;
+    float effRough = clamp(uRoughness + micro, 0.04, 0.96);
+    float a = effRough * effRough;
+
+    vec3 F0 = mix(vec3(0.04), uColor, uMetalness);
+    vec3 F = F0 + (1.0 - F0) * pow(1.0 - NoV, 5.0);
 
     vec3 H1 = normalize(L1 + V);
     vec3 H2 = normalize(L2 + V);
-    float specPow = mix(uShininess, 18.0, uRoughness * 0.6);
-    float spec1 = pow(max(dot(N, H1), 0.0), specPow) * (1.15 - uRoughness * 0.75);
-    float spec2 = pow(max(dot(N, H2), 0.0), specPow * 0.6) * 0.35;
-    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 4.0);
+    float spec1 = D_GGX(max(dot(N, H1), 0.0), a) * 0.35;
+    float spec2 = D_GGX(max(dot(N, H2), 0.0), max(a, 0.08)) * 0.14;
 
-    float micro = (sin(vLocalPos.x * 130.0) * cos(vLocalPos.z * 130.0)) * 0.04 * uRoughness;
-    float effRough = clamp(uRoughness + micro, 0.03, 0.96);
+    vec3 baseDiff = uColor * (1.0 - uMetalness);
+    vec3 envRef = studioEnv(R, effRough) * F * mix(0.65, 1.15, uMetalness);
 
-    vec3 baseDiff = uColor * (1.0 - uMetalness * 0.75);
-    vec3 specTint = mix(vec3(1.0), uColor, uMetalness * 0.85);
-    vec3 envRef = studioEnv(R, effRough) * mix(0.08 + fresnel * 0.55, 0.92, uMetalness);
-
-    vec3 lit = baseDiff * (hemiAmb + diff1 * vec3(1.02, 0.99, 0.95) + diff2 * vec3(0.75, 0.86, 1.0) + bounce)
-             + specTint * (spec1 + spec2)
+    vec3 lit = baseDiff * (hemiAmb + diff1 * vec3(1.12, 1.08, 1.02) + diff2 * vec3(0.72, 0.84, 1.0) + bounce)
+             + (F * spec1 + F * spec2)
              + envRef
              + uGlow;
-    lit = pow(aces(lit), vec3(1.0 / 2.2));
+    lit = pow(aces(lit * 1.08), vec3(1.0 / 2.2));
     gl_FragColor = vec4(lit, 1.0);
   }
 `;
@@ -1042,18 +1054,18 @@ export function mount3DViewer(container, options = {}) {
 
   const paletteFor = (type) => {
     switch (type) {
-      case 'primary': return { color: primaryRgb, glow: [0, 0, 0], metal: 0.14, rough: 0.34 };
-      case 'dark': return { color: [0.09, 0.11, 0.16], glow: [0, 0, 0], metal: 0.18, rough: 0.48 };
-      case 'rubber': return { color: [0.07, 0.08, 0.10], glow: [0, 0, 0], metal: 0.02, rough: 0.82 };
-      case 'metal': return { color: [0.78, 0.82, 0.88], glow: [0.01, 0.02, 0.03], metal: 0.92, rough: 0.16 };
-      case 'light': return { color: [0.92, 0.95, 0.98], glow: [0.01, 0.01, 0.02], metal: 0.08, rough: 0.30 };
-      case 'glass': return { color: [0.76, 0.89, 0.98], glow: [0.03, 0.05, 0.08], metal: 0.22, rough: 0.06 };
-      case 'amber': return { color: [0.56, 0.22, 0.05], glow: [0.02, 0.01, 0.0], metal: 0.22, rough: 0.09 };
-      case 'accent': return { color: [0.96, 0.38, 0.12], glow: [0.04, 0.01, 0.0], metal: 0.16, rough: 0.28 };
-      case 'screen': return { color: [0.04, 0.07, 0.14], glow: [0.04, 0.10, 0.22], metal: 0.32, rough: 0.05 };
-      case 'glow': return { color: [0.80, 0.96, 0.32], glow: [0.22, 0.34, 0.08], metal: 0.10, rough: 0.22 };
-      case 'pedestal': return { color: [0.11, 0.15, 0.24], glow: [0.01, 0.02, 0.05], metal: 0.45, rough: 0.42 };
-      default: return { color: primaryRgb, glow: [0, 0, 0], metal: 0.14, rough: 0.34 };
+      case 'primary': return { color: primaryRgb, glow: [0, 0, 0], metal: 0.22, rough: 0.28 };
+      case 'dark': return { color: [0.06, 0.08, 0.12], glow: [0, 0, 0], metal: 0.20, rough: 0.44 };
+      case 'rubber': return { color: [0.05, 0.06, 0.08], glow: [0, 0, 0], metal: 0.02, rough: 0.78 };
+      case 'metal': return { color: [0.80, 0.84, 0.90], glow: [0, 0, 0], metal: 0.95, rough: 0.14 };
+      case 'light': return { color: [0.88, 0.91, 0.95], glow: [0, 0, 0], metal: 0.08, rough: 0.28 };
+      case 'glass': return { color: [0.74, 0.88, 0.98], glow: [0.02, 0.04, 0.06], metal: 0.35, rough: 0.05 };
+      case 'amber': return { color: [0.52, 0.19, 0.04], glow: [0.01, 0.005, 0.0], metal: 0.28, rough: 0.08 };
+      case 'accent': return { color: [0.78, 0.56, 0.30], glow: [0, 0, 0], metal: 0.88, rough: 0.20 };
+      case 'screen': return { color: [0.03, 0.05, 0.10], glow: [0.02, 0.06, 0.14], metal: 0.38, rough: 0.04 };
+      case 'glow': return { color: [0.38, 0.74, 1.0], glow: [0.06, 0.14, 0.26], metal: 0.15, rough: 0.18 };
+      case 'pedestal': return { color: [0.04, 0.05, 0.08], glow: [0, 0, 0], metal: 0.62, rough: 0.16 };
+      default: return { color: primaryRgb, glow: [0, 0, 0], metal: 0.22, rough: 0.28 };
     }
   };
 
