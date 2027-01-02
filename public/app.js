@@ -1,6 +1,6 @@
 import { mount3DViewer, MODEL_3D_GROUPS } from '/engine3d.js?v=20261229-pbr';
 import { renderQrSvg } from '/qr.js';
-import { mountRealMap } from '/realmap.js?v=20270102-fleet';
+import { mountRealMap } from '/realmap.js?v=20270102-gpsfix';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -447,12 +447,19 @@ function setSession(token, user) {
   startNotifPolling();
   renderReferSection();
   if (user?.role === 'delivery' && navigator.geolocation) {
-    navigator.geolocation.getCurrentPosition((pos) => {
+    let lastHbSent = 0;
+    const pushHb = (pos) => {
+      if (Date.now() - lastHbSent < 12000) return;
+      lastHbSent = Date.now();
       api('/api/delivery/heartbeat', {
         method: 'POST',
         body: JSON.stringify({ lat: pos.coords.latitude, lng: pos.coords.longitude, label: 'Rider Online (Live GPS)' }),
       }).catch(() => {});
-    }, () => {}, { enableHighAccuracy: true, timeout: 8000 });
+    };
+    navigator.geolocation.getCurrentPosition(pushHb, () => {}, { enableHighAccuracy: true, timeout: 8000 });
+    if (geoWatchId === null) {
+      geoWatchId = navigator.geolocation.watchPosition(pushHb, () => {}, { enableHighAccuracy: true, maximumAge: 10000 });
+    }
   }
 }
 

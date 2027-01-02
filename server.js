@@ -2298,11 +2298,15 @@ async function api(req, res, url) {
         FROM orders o JOIN users u ON u.id=o.user_id
         WHERE o.status NOT IN ('DELIVERED','CANCELLED') ORDER BY o.id DESC LIMIT 120`).all();
       const riderRows = db.prepare("SELECT id,name,phone,last_lat,last_lng,last_loc_label,last_loc_at FROM users WHERE role='delivery' AND is_active=1 ORDER BY name").all();
+      const validCoord = (la, ln) => la !== null && la !== undefined && ln !== null && ln !== undefined
+        && Number.isFinite(Number(la)) && Number.isFinite(Number(ln)) && !(Number(la) === 0 && Number(ln) === 0);
       const riders = riderRows.map(r => {
         const myActive = activeOrders.filter(o => o.delivery_partner_id === r.id);
         const latestOrd = myActive[0];
-        const lat = Number.isFinite(Number(r.last_lat)) ? Number(r.last_lat) : (latestOrd && Number.isFinite(Number(latestOrd.dp_lat)) ? Number(latestOrd.dp_lat) : null);
-        const lng = Number.isFinite(Number(r.last_lng)) ? Number(r.last_lng) : (latestOrd && Number.isFinite(Number(latestOrd.dp_lng)) ? Number(latestOrd.dp_lng) : null);
+        const hasUserGps = validCoord(r.last_lat, r.last_lng);
+        const hasOrdGps = latestOrd && validCoord(latestOrd.dp_lat, latestOrd.dp_lng);
+        const lat = hasUserGps ? Number(r.last_lat) : (hasOrdGps ? Number(latestOrd.dp_lat) : null);
+        const lng = hasUserGps ? Number(r.last_lng) : (hasOrdGps ? Number(latestOrd.dp_lng) : null);
         const label = r.last_loc_label || latestOrd?.dp_location_label || (myActive.length ? 'Active on delivery' : 'Waiting for GPS ping');
         const updatedAt = r.last_loc_at || latestOrd?.dp_updated_at || '';
         return {

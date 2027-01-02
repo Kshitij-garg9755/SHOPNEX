@@ -1,5 +1,5 @@
 import { mount3DViewer, MODEL_3D_GROUPS } from '/engine3d.js?v=20261229-pbr';
-import { mountRealMap, mountFleetMap } from '/realmap.js?v=20270102-fleet';
+import { mountRealMap, mountFleetMap } from '/realmap.js?v=20270102-gpsfix';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];

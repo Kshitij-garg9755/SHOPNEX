@@ -375,16 +375,19 @@ export function mountFleetMap(container, initialOpts = {}) {
   let pinchStartZoom = zoom;
   let didInitialFit = false;
 
+  const validPt = (la, ln) => la !== null && la !== undefined && ln !== null && ln !== undefined
+    && Number.isFinite(Number(la)) && Number.isFinite(Number(ln)) && !(Number(la) === 0 && Number(ln) === 0);
+
   function collectPts() {
     const pts = [];
     for (const h of state.hubs) {
-      if (Number.isFinite(Number(h.lat)) && Number.isFinite(Number(h.lng))) pts.push([Number(h.lat), Number(h.lng)]);
+      if (validPt(h.lat, h.lng)) pts.push([Number(h.lat), Number(h.lng)]);
     }
     for (const r of state.riders) {
-      if (Number.isFinite(Number(r.lat)) && Number.isFinite(Number(r.lng))) pts.push([Number(r.lat), Number(r.lng)]);
+      if (validPt(r.lat, r.lng)) pts.push([Number(r.lat), Number(r.lng)]);
     }
     for (const o of state.activeOrders) {
-      if (Number.isFinite(Number(o.dest_lat)) && Number.isFinite(Number(o.dest_lng))) pts.push([Number(o.dest_lat), Number(o.dest_lng)]);
+      if (validPt(o.dest_lat, o.dest_lng)) pts.push([Number(o.dest_lat), Number(o.dest_lng)]);
     }
     return pts;
   }
@@ -488,21 +491,21 @@ export function mountFleetMap(container, initialOpts = {}) {
     svgEl.innerHTML = lines.join('');
 
     const escTxt = (s = '') => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-    const hubHtml = state.hubs.filter(x => Number.isFinite(Number(x.lat)) && Number.isFinite(Number(x.lng))).map(x => {
+    const hubHtml = state.hubs.filter(x => validPt(x.lat, x.lng)).map(x => {
       const pt = toScreen(Number(x.lat), Number(x.lng));
       return `<div class="rmap-pin rmap-pin-hub" style="transform:translate(${pt.x.toFixed(1)}px,${pt.y.toFixed(1)}px)">
         <span class="rmap-pin-badge">🏢</span>
         <span class="rmap-pin-tag">${escTxt(x.name)}</span>
       </div>`;
     }).join('');
-    const custHtml = state.activeOrders.filter(o => Number.isFinite(Number(o.dest_lat)) && Number.isFinite(Number(o.dest_lng))).map(o => {
+    const custHtml = state.activeOrders.filter(o => validPt(o.dest_lat, o.dest_lng)).map(o => {
       const pt = toScreen(Number(o.dest_lat), Number(o.dest_lng));
       return `<div class="rmap-pin rmap-pin-cust" style="transform:translate(${pt.x.toFixed(1)}px,${pt.y.toFixed(1)}px)">
         <span class="rmap-pin-badge" style="width:26px;height:26px;font-size:13px">🏠</span>
         <span class="rmap-pin-tag">#${o.id}</span>
       </div>`;
     }).join('');
-    const riderHtml = state.riders.filter(r => Number.isFinite(Number(r.lat)) && Number.isFinite(Number(r.lng))).map(r => {
+    const riderHtml = state.riders.filter(r => validPt(r.lat, r.lng)).map(r => {
       const pt = toScreen(Number(r.lat), Number(r.lng));
       return `<div class="rmap-pin rmap-pin-rider" style="transform:translate(${pt.x.toFixed(1)}px,${pt.y.toFixed(1)}px)">
         <span class="rmap-pulse"></span>
