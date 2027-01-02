@@ -603,6 +603,16 @@ async function init() {
   }
 
   await loadProducts();
+  const urlPid = Number(new URLSearchParams(location.search).get('product') || 0);
+  if (urlPid > 0) {
+    if (!state.catalog.has(urlPid)) {
+      try {
+        const d = await api(`/api/products/${urlPid}`);
+        if (d?.product) state.catalog.set(urlPid, d.product);
+      } catch {}
+    }
+    if (state.catalog.has(urlPid)) openProduct(urlPid);
+  }
   setTimeout(hideSplash, 380);
   renderCompareBar();
   renderRecentStrip();
@@ -650,12 +660,7 @@ function renderNavigation() {
     const cb = $('#filter-instant');
     if (cb) cb.checked = next;
     if (next) {
-      const urlPid = Number(new URLSearchParams(location.search).get('product') || 0);
-  if (urlPid > 0) {
-    loadProducts().then(() => { if (state.catalog.has(urlPid)) openProduct(urlPid); });
-  } else {
-    loadProducts();
-  }
+      loadProducts();
     } else {
       renderNavigation();
       renderProducts();
@@ -934,12 +939,7 @@ function selectCategory(category) {
   if (finst) finst.checked = false;
   if (!state.category) state.query = '';
   $('#search-input').value = state.query;
-  const urlPid = Number(new URLSearchParams(location.search).get('product') || 0);
-  if (urlPid > 0) {
-    loadProducts().then(() => { if (state.catalog.has(urlPid)) openProduct(urlPid); });
-  } else {
-    loadProducts();
-  }
+  loadProducts();
 }
 
 function resetFilters() {
@@ -955,12 +955,7 @@ function resetFilters() {
   $('#filter-instock').checked = false;
   const finst = $('#filter-instant');
   if (finst) finst.checked = false;
-  const urlPid = Number(new URLSearchParams(location.search).get('product') || 0);
-  if (urlPid > 0) {
-    loadProducts().then(() => { if (state.catalog.has(urlPid)) openProduct(urlPid); });
-  } else {
-    loadProducts();
-  }
+  loadProducts();
 }
 
 function addToCart(id, silent = false) {
@@ -1679,12 +1674,7 @@ async function openProduct(id, initialMode = 'photo') {
         : 'Thank you! Your review is live ★ (Verified orders earn +10 SuperCoins)';
       showToast(msg);
       if (typeof res.superCoins === 'number') syncCoins(res.superCoins);
-      const urlPid = Number(new URLSearchParams(location.search).get('product') || 0);
-  if (urlPid > 0) {
-    loadProducts().then(() => { if (state.catalog.has(urlPid)) openProduct(urlPid); });
-  } else {
-    loadProducts();
-  }
+      loadProducts();
       openProduct(id, viewMode);
     } catch (err) { showToast(err.message); }
   });
@@ -4173,12 +4163,7 @@ function bindStaticEvents() {
     $('#search-dropdown').hidden = true;
     state.query = searchInput.value.trim();
     state.category = '';
-    const urlPid = Number(new URLSearchParams(location.search).get('product') || 0);
-  if (urlPid > 0) {
-    loadProducts().then(() => { if (state.catalog.has(urlPid)) openProduct(urlPid); });
-  } else {
     loadProducts();
-  }
     $('#deals').scrollIntoView({ behavior: 'smooth' });
   });
   searchInput.addEventListener('input', () => {
@@ -4217,12 +4202,7 @@ function bindStaticEvents() {
     state.filters.instantOnly = e.target.checked;
     if (e.target.checked && state.category === 'Medical & Pharmacy') {
       state.category = '';
-      const urlPid = Number(new URLSearchParams(location.search).get('product') || 0);
-  if (urlPid > 0) {
-    loadProducts().then(() => { if (state.catalog.has(urlPid)) openProduct(urlPid); });
-  } else {
-    loadProducts();
-  }
+      loadProducts();
       return;
     }
     renderNavigation();
@@ -4255,12 +4235,7 @@ function bindStaticEvents() {
     state.filters.instantOnly = true;
     const cb = $('#filter-instant');
     if (cb) cb.checked = true;
-    const urlPid = Number(new URLSearchParams(location.search).get('product') || 0);
-  if (urlPid > 0) {
-    loadProducts().then(() => { if (state.catalog.has(urlPid)) openProduct(urlPid); });
-  } else {
     loadProducts();
-  }
     $('#deals')?.scrollIntoView({ behavior: 'smooth' });
   });
   $('#btn-open-medical')?.addEventListener('click', () => {
