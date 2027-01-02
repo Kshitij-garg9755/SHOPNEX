@@ -1,6 +1,6 @@
 import { mount3DViewer, MODEL_3D_GROUPS } from '/engine3d.js?v=20261229-pbr';
 import { renderQrSvg } from '/qr.js';
-import { mountRealMap } from '/realmap.js?v=20261220-osm';
+import { mountRealMap } from '/realmap.js?v=20270102-mapfix';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -2725,7 +2725,12 @@ async function openLiveTracker(orderId) {
               <div class="live-pulse-pill"><span class="live-pulse-dot"></span> <span id="lt-status-label">LIVE · AUTO-UPDATING</span></div>
               <div style="font-size:11.5px;color:#dbe7ff" id="lt-eta-text">Connecting...</div>
             </div>
-            <div id="live-real-map" style="padding:10px 10px 0"></div>
+            <div id="live-real-map" style="padding:8px 8px 0"></div>
+            ${isViewerRiderOrStaff ? `
+              <div style="display:flex;gap:8px;flex-wrap:wrap;padding:8px 10px 0">
+                <a class="button button-lime" id="lt-nav-cust-top" href="${navUrl}" target="_blank" rel="noopener" style="flex:1;min-height:38px;font-size:12px">🧭 Open Google Maps Turn-by-Turn ↗</a>
+                <button type="button" class="button button-blue" id="lt-fit-top" style="min-height:38px;padding:0 12px;font-size:11.5px">⌖ Fit Route</button>
+              </div>` : ''}
             <div class="live-telemetry-grid" id="lt-telemetry"></div>
           </div>
           ${isActiveOrder ? `
@@ -2777,6 +2782,7 @@ async function openLiveTracker(orderId) {
           realMapCtrl?.setPickMode(true);
           showToast('📌 Map par zoom karke apne exact ghar / gate par tap karein!');
         });
+        $('#lt-fit-top', body)?.addEventListener('click', () => realMapCtrl?.fitBounds(true));
 
         $('#lt-cust-gps-btn', body)?.addEventListener('click', () => {
           const btn = $('#lt-cust-gps-btn', body);
@@ -2880,6 +2886,8 @@ async function openLiveTracker(orderId) {
       }
       const navLink = $('#lt-nav-cust', body);
       if (navLink) navLink.href = navUrl;
+      const navLinkTop = $('#lt-nav-cust-top', body);
+      if (navLinkTop) navLinkTop.href = navUrl;
 
       const teleEl = $('#lt-telemetry', body);
       if (teleEl) {

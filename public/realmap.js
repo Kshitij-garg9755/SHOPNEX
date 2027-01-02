@@ -30,11 +30,12 @@ function tileUrl(z, x, y) {
   return `https://tile.openstreetmap.org/${z}/${wx}/${y}.png`;
 }
 
-function fallbackTileUrl(z, x, y) {
+function fallbackTileUrl(z, x, y, tier = 1) {
   const count = 2 ** z;
   const wx = ((x % count) + count) % count;
   if (y < 0 || y >= count) return '';
   const s = SUBDOMAINS[(wx + y) % SUBDOMAINS.length];
+  if (tier === 1) return `https://${s}.basemaps.cartocdn.com/rastertiles/voyager/${z}/${wx}/${y}.png`;
   return `https://${s}.tile.openstreetmap.fr/hot/${z}/${wx}/${y}.png`;
 }
 
@@ -83,6 +84,10 @@ export function mountRealMap(container, initialOpts = {}) {
   let dragging = false;
   let movedDist = 0;
   let dragStart = null;
+  const activePointers = new Map();
+  let pinchStartDist = 0;
+  let pinchStartZoom = zoom;
+  let didInitialFit = false;
 
   function fitBounds(includeHub = true) {
     const pts = [
@@ -151,9 +156,10 @@ export function mountRealMap(container, initialOpts = {}) {
           img.src = url;
           img.dataset.fallback = '0';
           img.addEventListener('error', () => {
-            if (img.dataset.fallback === '0') {
-              img.dataset.fallback = '1';
-              img.src = fallbackTileUrl(zoom, tx, ty);
+            const tier = Number(img.dataset.fallback || '0');
+            if (tier < 2) {
+              img.dataset.fallback = String(tier + 1);
+              img.src = fallbackTileUrl(zoom, tx, ty, tier + 1);
             }
           });
           tileCache.set(key, img);
@@ -217,14 +223,34 @@ export function mountRealMap(container, initialOpts = {}) {
 
   root.addEventListener('pointerdown', (e) => {
     if (e.target.closest('.rmap-controls')) return;
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    root.setPointerCapture?.(e.pointerId);
+    if (activePointers.size === 2) {
+      dragging = false;
+      const pts = [...activePointers.values()];
+      pinchStartDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      pinchStartZoom = zoom;
+      return;
+    }
     dragging = true;
     movedDist = 0;
     const cw = latLngToWorld(centerLat, centerLng, zoom);
     dragStart = { clientX: e.clientX, clientY: e.clientY, worldX: cw.x, worldY: cw.y };
-    root.setPointerCapture?.(e.pointerId);
   });
 
   root.addEventListener('pointermove', (e) => {
+    if (activePointers.has(e.pointerId)) {
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+    if (activePointers.size === 2 && pinchStartDist > 0) {
+      const pts = [...activePointers.values()];
+      const curDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      const scaleRatio = curDist / pinchStartDist;
+      const deltaZ = Math.round(Math.log2(Math.max(0.25, scaleRatio)));
+      const nextZ = Math.max(4, Math.min(18, pinchStartZoom + deltaZ));
+      if (nextZ !== zoom) { zoom = nextZ; render(); }
+      return;
+    }
     if (!dragging || !dragStart) return;
     const dx = e.clientX - dragStart.clientX;
     const dy = e.clientY - dragStart.clientY;
@@ -235,10 +261,12 @@ export function mountRealMap(container, initialOpts = {}) {
     render();
   });
 
-  root.addEventListener('pointerup', (e) => {
+  const endPointer = (e) => {
+    activePointers.delete(e.pointerId);
+    if (activePointers.size < 2) pinchStartDist = 0;
     if (!dragging) return;
     dragging = false;
-    if (movedDist < 6 && state.pickMode && typeof state.onPick === 'function') {
+    if (movedDist < 8 && state.pickMode && typeof state.onPick === 'function') {
       const rect = root.getBoundingClientRect();
       const cw = latLngToWorld(centerLat, centerLng, zoom);
       const clickWorldX = cw.x - rect.width / 2 + (e.clientX - rect.left);
@@ -251,7 +279,9 @@ export function mountRealMap(container, initialOpts = {}) {
       render();
       state.onPick(picked.lat, picked.lng);
     }
-  });
+  };
+  root.addEventListener('pointerup', endPointer);
+  root.addEventListener('pointercancel', endPointer);
 
   root.addEventListener('wheel', (e) => {
     e.preventDefault();
@@ -265,9 +295,16 @@ export function mountRealMap(container, initialOpts = {}) {
   }));
   root.querySelector('[data-rmap-fit]')?.addEventListener('click', () => fitBounds(true));
 
-  const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => render()) : null;
+  const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
+    if (!didInitialFit && root.clientWidth > 0 && root.clientHeight > 0) {
+      didInitialFit = true;
+      fitBounds(false);
+    } else {
+      render();
+    }
+  }) : null;
   ro?.observe(root);
-  setTimeout(() => fitBounds(false), 30);
+  setTimeout(() => { if (!didInitialFit) { didInitialFit = true; fitBounds(false); } }, 120);
 
   return {
     update(nextState = {}) {
