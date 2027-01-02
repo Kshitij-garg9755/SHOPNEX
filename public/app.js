@@ -1,6 +1,6 @@
 import { mount3DViewer, MODEL_3D_GROUPS } from '/engine3d.js?v=20261229-pbr';
 import { renderQrSvg } from '/qr.js';
-import { mountRealMap } from '/realmap.js?v=20270102-hubs';
+import { mountRealMap } from '/realmap.js?v=20270102-fleet';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -446,6 +446,14 @@ function setSession(token, user) {
   renderHeaderAccount(user);
   startNotifPolling();
   renderReferSection();
+  if (user?.role === 'delivery' && navigator.geolocation) {
+    navigator.geolocation.getCurrentPosition((pos) => {
+      api('/api/delivery/heartbeat', {
+        method: 'POST',
+        body: JSON.stringify({ lat: pos.coords.latitude, lng: pos.coords.longitude, label: 'Rider Online (Live GPS)' }),
+      }).catch(() => {});
+    }, () => {}, { enableHighAccuracy: true, timeout: 8000 });
+  }
 }
 
 function clearSession(callApi = true) {
@@ -3783,6 +3791,10 @@ async function openDashboard(tab = 'overview') {
           btn.textContent = 'Finding nearest hub...';
           navigator.geolocation.getCurrentPosition(async (pos) => {
             try {
+              api('/api/delivery/heartbeat', {
+                method: 'POST',
+                body: JSON.stringify({ lat: pos.coords.latitude, lng: pos.coords.longitude, label: 'Rider Online (Hub Finder)' }),
+              }).catch(() => {});
               const res = await api(`/api/hubs?lat=${pos.coords.latitude}&lng=${pos.coords.longitude}`);
               paintHubsTab(res.hubs || []);
               showToast('✓ Nearest Hub sorted by your live GPS!');

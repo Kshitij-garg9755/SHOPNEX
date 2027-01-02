@@ -1,5 +1,5 @@
 import { mount3DViewer, MODEL_3D_GROUPS } from '/engine3d.js?v=20261229-pbr';
-import { mountRealMap } from '/realmap.js?v=20270102-hubs';
+import { mountRealMap, mountFleetMap } from '/realmap.js?v=20270102-fleet';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -292,6 +292,7 @@ function renderShell() {
     ['products', '📦', 'All Products & 3D'],
     ['users', '👥', 'Staff & User Accounts'],
     ['orders', '🚚', 'Orders & Fulfillment'],
+    ['fleet', '🗺️', 'Live Hub & Fleet Map'],
     ['festivals', '🎉', 'Festivals & Offers'],
     ['support', '🎧', 'Customer Support'],
     ['reviews', '⭐', 'Reviews Moderation'],
@@ -367,6 +368,7 @@ async function loadTab() {
     products: ['All Products & 3D Studio', 'Full visibility and control across every seller and platform product.'],
     users: ['Staff & User Accounts', 'Create Seller & Manager IDs/passwords, reset credentials, or manage access.'],
     orders: ['Orders & Fulfillment', 'Inspect every customer order and advance shipping statuses.'],
+    fleet: ['Live Hub & Delivery Fleet Map', 'See all Admin Hubs and live GPS locations of every Delivery Partner on one interactive map.'],
     festivals: ['One-Click Festival UI & Offers', 'Switch entire storefront UI/UX theme & live festival discount in 1 click (New Year, Diwali, Holi, Eid, Christmas & more).'],
     support: ['Customer Support Desk', 'View all customer messages & complaints and reply directly as Admin (shared with Managers).'],
     reviews: ['Reviews Moderation', 'Monitor verified buyer reviews across all products.'],
@@ -381,6 +383,7 @@ async function loadTab() {
     else if (state.tab === 'products') await renderProductsTab(content);
     else if (state.tab === 'users') await renderUsersTab(content);
     else if (state.tab === 'orders') await renderOrdersTab(content);
+    else if (state.tab === 'fleet') await renderFleetMapTab(content);
     else if (state.tab === 'festivals') await renderFestivalsTab(content);
     else if (state.tab === 'support') await renderSupportTab(content);
     else if (state.tab === 'reviews') await renderReviewsTab(content);
@@ -1096,6 +1099,100 @@ function openResetPasswordModal(userId, name, email) {
       $('#reset-pw-err').textContent = err.message;
     }
   });
+}
+
+async function renderFleetMapTab(content) {
+  let fleetTimer = null;
+  let fleetCtrl = null;
+  const loadFleet = async () => api('/api/admin/fleet-map');
+  const initial = await loadFleet();
+
+  content.innerHTML = `
+    <div class="card" style="margin-bottom:14px">
+      <div class="card-body">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <span class="pill pill-blue" id="flt-hubs-cnt">🏢 ${initial.hubs.length} Hubs</span>
+            <span class="pill pill-green" id="flt-riders-cnt">🛵 ${initial.riders.length} Delivery Partners</span>
+            <span class="pill pill-amber" id="flt-ords-cnt">📦 ${initial.activeOrders.length} Active Orders</span>
+            <span class="pill pill-dark" style="font-size:10px">● Auto-syncing every 8s</span>
+          </div>
+          <div style="display:flex;gap:7px;flex-wrap:wrap">
+            <button type="button" class="btn btn-outline btn-sm" id="flt-fit-all">⌖ Fit All Hubs &amp; Riders</button>
+            <button type="button" class="btn btn-primary btn-sm" id="flt-refresh-now">↻ Refresh Now</button>
+          </div>
+        </div>
+        <div id="adm-fleet-map-host"></div>
+      </div>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px">
+      <div class="card">
+        <div class="card-body">
+          <strong style="font-size:13px;display:block;margin-bottom:8px">🛵 Delivery Partners Live Location</strong>
+          <div id="flt-riders-list" style="display:grid;gap:8px"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-body">
+          <strong style="font-size:13px;display:block;margin-bottom:8px">🏢 All Admin Delivery Hubs</strong>
+          <div id="flt-hubs-list" style="display:grid;gap:8px"></div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  fleetCtrl = mountFleetMap($('#adm-fleet-map-host', content), initial);
+
+  const paintLists = (data) => {
+    $('#flt-hubs-cnt', content).textContent = `🏢 ${data.hubs.length} Hubs`;
+    $('#flt-riders-cnt', content).textContent = `🛵 ${data.riders.length} Delivery Partners`;
+    $('#flt-ords-cnt', content).textContent = `📦 ${data.activeOrders.length} Active Orders`;
+
+    $('#flt-riders-list', content).innerHTML = data.riders.length ? data.riders.map(r => `
+      <div style="padding:9px 11px;border:1px solid var(--line);border-radius:10px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <div>
+          <strong>🛵 ${esc(r.name)}</strong> ${r.activeOrderIds?.length ? `<span class="pill pill-blue" style="font-size:9.5px">Order #${r.activeOrderIds.join(', #')}</span>` : '<span class="pill pill-dark" style="font-size:9.5px">Available</span>'}
+          <div style="font-size:11px;color:var(--muted);margin-top:2px">📍 ${esc(r.label)}${r.updatedAt ? ` · ${formatDate(r.updatedAt)}` : ''}</div>
+        </div>
+        <div style="display:flex;gap:5px">
+          ${Number.isFinite(Number(r.lat)) ? `<button type="button" class="btn btn-outline btn-sm" data-focus-lat="${r.lat}" data-focus-lng="${r.lng}">🎯 Focus</button>` : '<span style="font-size:10px;color:var(--muted)">No GPS yet</span>'}
+        </div>
+      </div>`).join('') : '<div style="font-size:12px;color:var(--muted)">No Delivery Partner accounts yet.</div>';
+
+    $('#flt-hubs-list', content).innerHTML = data.hubs.length ? data.hubs.map(h => `
+      <div style="padding:9px 11px;border:1px solid var(--line);border-radius:10px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <div>
+          <strong>🏢 ${esc(h.name)}</strong>
+          <div style="font-size:11px;color:var(--muted);margin-top:2px">${esc([h.address, h.city, h.pincode].filter(Boolean).join(', ') || `${h.lat}, ${h.lng}`)}</div>
+        </div>
+        <button type="button" class="btn btn-outline btn-sm" data-focus-lat="${h.lat}" data-focus-lng="${h.lng}">🎯 Focus</button>
+      </div>`).join('') : '<div style="font-size:12px;color:var(--muted)">No Hubs created yet. Add Hubs in Orders & Fulfillment.</div>';
+
+    $$('[data-focus-lat]', content).forEach(b => b.addEventListener('click', () => {
+      fleetCtrl?.focusPoint(Number(b.dataset.focusLat), Number(b.dataset.focusLng), 15);
+    }));
+  };
+  paintLists(initial);
+
+  $('#flt-fit-all', content)?.addEventListener('click', () => fleetCtrl?.fitBounds());
+  $('#flt-refresh-now', content)?.addEventListener('click', async () => {
+    const fresh = await loadFleet();
+    fleetCtrl?.update(fresh);
+    paintLists(fresh);
+    showToast('🗺️ Fleet map refreshed!');
+  });
+  fleetTimer = setInterval(async () => {
+    if (state.tab !== 'fleet' || !$('#adm-fleet-map-host', content)) {
+      clearInterval(fleetTimer);
+      fleetCtrl?.destroy();
+      return;
+    }
+    try {
+      const fresh = await loadFleet();
+      fleetCtrl?.update(fresh);
+      paintLists(fresh);
+    } catch {}
+  }, 8000);
 }
 
 async function renderFestivalsTab(content) {

@@ -292,6 +292,10 @@ addColumnIfMissing('users', 'wallet_balance', 'REAL NOT NULL DEFAULT 0');
 addColumnIfMissing('users', 'allowed_category', "TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('users', 'referral_code', "TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('users', 'referred_by', 'INTEGER');
+addColumnIfMissing('users', 'last_lat', 'REAL');
+addColumnIfMissing('users', 'last_lng', 'REAL');
+addColumnIfMissing('users', 'last_loc_label', "TEXT NOT NULL DEFAULT ''");
+addColumnIfMissing('users', 'last_loc_at', "TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('products', 'variants_json', "TEXT NOT NULL DEFAULT '[]'");
 addColumnIfMissing('order_items', 'variant', "TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('orders', 'obd_checked', 'INTEGER NOT NULL DEFAULT 0');
@@ -2288,6 +2292,33 @@ async function api(req, res, url) {
       const cfg = getSmtpConfig();
       return sendJson(res, 200, { ok: true, configured: cfg.configured });
     }
+    if (path === '/api/admin/fleet-map' && method === 'GET') {
+      const hubs = db.prepare('SELECT id,name,city,pincode,address,lat,lng FROM hubs WHERE is_active=1 ORDER BY id DESC').all();
+      const activeOrders = db.prepare(`SELECT o.id,o.status,o.hub_id,o.hub_name,o.hub_lat,o.hub_lng,o.dp_lat,o.dp_lng,o.dp_location_label,o.dp_updated_at,o.dest_lat,o.dest_lng,o.delivery_partner_id,u.name AS customer_name
+        FROM orders o JOIN users u ON u.id=o.user_id
+        WHERE o.status NOT IN ('DELIVERED','CANCELLED') ORDER BY o.id DESC LIMIT 120`).all();
+      const riderRows = db.prepare("SELECT id,name,phone,last_lat,last_lng,last_loc_label,last_loc_at FROM users WHERE role='delivery' AND is_active=1 ORDER BY name").all();
+      const riders = riderRows.map(r => {
+        const myActive = activeOrders.filter(o => o.delivery_partner_id === r.id);
+        const latestOrd = myActive[0];
+        const lat = Number.isFinite(Number(r.last_lat)) ? Number(r.last_lat) : (latestOrd && Number.isFinite(Number(latestOrd.dp_lat)) ? Number(latestOrd.dp_lat) : null);
+        const lng = Number.isFinite(Number(r.last_lng)) ? Number(r.last_lng) : (latestOrd && Number.isFinite(Number(latestOrd.dp_lng)) ? Number(latestOrd.dp_lng) : null);
+        const label = r.last_loc_label || latestOrd?.dp_location_label || (myActive.length ? 'Active on delivery' : 'Waiting for GPS ping');
+        const updatedAt = r.last_loc_at || latestOrd?.dp_updated_at || '';
+        return {
+          id: r.id,
+          name: r.name,
+          phone: r.phone || '',
+          lat,
+          lng,
+          label,
+          updatedAt,
+          activeOrderIds: myActive.map(o => o.id),
+        };
+      });
+      return sendJson(res, 200, { hubs, riders, activeOrders });
+    }
+
     if (path === '/api/admin/hubs' && method === 'POST') {
       const body = await readBody(req);
       const name = text(body.name, 90);
@@ -2914,6 +2945,21 @@ async function api(req, res, url) {
       });
     } catch (err) { try { db.exec('ROLLBACK'); } catch {} return fail(res, err.status || 500, err.status ? err.message : 'Could not place the order.'); }
   }
+  if (path === '/api/delivery/heartbeat' && method === 'POST') {
+    if (!user || user.role !== 'delivery') return fail(res, user ? 403 : 401, 'Delivery Partner access required.');
+    const body = await readBody(req);
+    const lat = Number(body.lat);
+    const lng = Number(body.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      return fail(res, 400, 'Valid GPS coordinates required.');
+    }
+    const label = text(body.label, 120) || 'Rider Live GPS';
+    const nowIso = new Date().toISOString();
+    db.prepare('UPDATE users SET last_lat=?, last_lng=?, last_loc_label=?, last_loc_at=? WHERE id=?')
+      .run(Number(lat.toFixed(6)), Number(lng.toFixed(6)), label, nowIso, user.id);
+    return sendJson(res, 200, { ok: true, lat, lng, updatedAt: nowIso });
+  }
+
   if (path === '/api/hubs' && method === 'GET') {
     if (!user || !['delivery', 'manager', 'admin'].includes(user.role)) {
       return fail(res, user ? 403 : 401, 'Hub locations are visible only to Delivery Partners and Admin.');
@@ -3292,6 +3338,10 @@ async function api(req, res, url) {
     const assignedPartnerId = user.role === 'delivery' ? (order.delivery_partner_id || user.id) : order.delivery_partner_id;
     db.prepare('UPDATE orders SET delivery_partner_id=?, dp_lat=?, dp_lng=?, dp_location_label=?, dp_eta_mins=?, dp_updated_at=?, status=?, delivery_notes=CASE WHEN ?!=\'\' THEN ? ELSE delivery_notes END WHERE id=?')
       .run(assignedPartnerId, lat, lng, label, etaMins, nowIso, nextStatus, note, note, id);
+    if (assignedPartnerId) {
+      db.prepare('UPDATE users SET last_lat=?, last_lng=?, last_loc_label=?, last_loc_at=? WHERE id=?')
+        .run(Number(lat.toFixed(6)), Number(lng.toFixed(6)), label, nowIso, assignedPartnerId);
+    }
     recordTrackingEvent({ orderId: id, status: nextStatus, label, lat, lng, etaMins, note, updatedBy: user.name });
     return sendJson(res, 200, { ok: true, status: nextStatus, dpLat: lat, dpLng: lng, locationLabel: label, etaMins, distanceKm: distKm, updatedAt: nowIso });
   }

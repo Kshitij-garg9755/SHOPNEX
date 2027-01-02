@@ -337,3 +337,251 @@ export function mountRealMap(container, initialOpts = {}) {
     },
   };
 }
+
+export function mountFleetMap(container, initialOpts = {}) {
+  let state = {
+    hubs: Array.isArray(initialOpts.hubs) ? initialOpts.hubs : [],
+    riders: Array.isArray(initialOpts.riders) ? initialOpts.riders : [],
+    activeOrders: Array.isArray(initialOpts.activeOrders) ? initialOpts.activeOrders : [],
+  };
+
+  container.innerHTML = `
+    <div class="real-map-root" style="height:430px" tabindex="0">
+      <div class="rmap-tiles"></div>
+      <svg class="rmap-svg" width="100%" height="100%"></svg>
+      <div class="rmap-markers"></div>
+      <div class="rmap-controls">
+        <button type="button" class="rmap-btn" data-rmap-zoom="1" title="Zoom in">＋</button>
+        <button type="button" class="rmap-btn" data-rmap-zoom="-1" title="Zoom out">－</button>
+        <button type="button" class="rmap-btn" data-rmap-fit title="Fit All Hubs & Riders">⌖</button>
+      </div>
+      <div class="rmap-attrib">© OpenStreetMap contributors</div>
+    </div>
+  `;
+
+  const root = container.querySelector('.real-map-root');
+  const tilesEl = container.querySelector('.rmap-tiles');
+  const svgEl = container.querySelector('.rmap-svg');
+  const markersEl = container.querySelector('.rmap-markers');
+  const tileCache = new Map();
+
+  let zoom = 12;
+  let centerLat = 23.1815;
+  let centerLng = 79.9864;
+  let dragging = false;
+  let dragStart = null;
+  const activePointers = new Map();
+  let pinchStartDist = 0;
+  let pinchStartZoom = zoom;
+  let didInitialFit = false;
+
+  function collectPts() {
+    const pts = [];
+    for (const h of state.hubs) {
+      if (Number.isFinite(Number(h.lat)) && Number.isFinite(Number(h.lng))) pts.push([Number(h.lat), Number(h.lng)]);
+    }
+    for (const r of state.riders) {
+      if (Number.isFinite(Number(r.lat)) && Number.isFinite(Number(r.lng))) pts.push([Number(r.lat), Number(r.lng)]);
+    }
+    for (const o of state.activeOrders) {
+      if (Number.isFinite(Number(o.dest_lat)) && Number.isFinite(Number(o.dest_lng))) pts.push([Number(o.dest_lat), Number(o.dest_lng)]);
+    }
+    return pts;
+  }
+
+  function fitBounds() {
+    const pts = collectPts();
+    if (!pts.length) return render();
+    const minLat = Math.min(...pts.map(p => p[0]));
+    const maxLat = Math.max(...pts.map(p => p[0]));
+    const minLng = Math.min(...pts.map(p => p[1]));
+    const maxLng = Math.max(...pts.map(p => p[1]));
+    centerLat = (minLat + maxLat) / 2;
+    centerLng = (minLng + maxLng) / 2;
+    const w = root.clientWidth || 720;
+    const h = root.clientHeight || 430;
+    let bestZ = 14;
+    for (let z = 15; z >= 5; z--) {
+      const p1 = latLngToWorld(maxLat, minLng, z);
+      const p2 = latLngToWorld(minLat, maxLng, z);
+      if (Math.abs(p2.x - p1.x) < w * 0.76 && Math.abs(p2.y - p1.y) < h * 0.72) {
+        bestZ = z;
+        break;
+      }
+      bestZ = z;
+    }
+    zoom = Math.max(5, Math.min(16, bestZ));
+    render();
+  }
+
+  function toScreen(lat, lng) {
+    const w = root.clientWidth || 720;
+    const h = root.clientHeight || 430;
+    const cw = latLngToWorld(centerLat, centerLng, zoom);
+    const pw = latLngToWorld(lat, lng, zoom);
+    return { x: w / 2 + (pw.x - cw.x), y: h / 2 + (pw.y - cw.y) };
+  }
+
+  function renderTiles() {
+    const w = root.clientWidth || 720;
+    const h = root.clientHeight || 430;
+    const cw = latLngToWorld(centerLat, centerLng, zoom);
+    const topLeftX = cw.x - w / 2;
+    const topLeftY = cw.y - h / 2;
+    const startTx = Math.floor(topLeftX / TILE_SIZE);
+    const endTx = Math.floor((topLeftX + w) / TILE_SIZE);
+    const startTy = Math.floor(topLeftY / TILE_SIZE);
+    const endTy = Math.floor((topLeftY + h) / TILE_SIZE);
+    const needed = new Set();
+
+    for (let ty = startTy; ty <= endTy; ty++) {
+      for (let tx = startTx; tx <= endTx; tx++) {
+        const key = `${zoom}/${tx}/${ty}`;
+        needed.add(key);
+        const left = Math.round(tx * TILE_SIZE - topLeftX);
+        const top = Math.round(ty * TILE_SIZE - topLeftY);
+        let img = tileCache.get(key);
+        if (!img) {
+          const url = tileUrl(zoom, tx, ty);
+          if (!url) continue;
+          img = document.createElement('img');
+          img.className = 'rmap-tile';
+          img.draggable = false;
+          img.alt = '';
+          img.src = url;
+          img.dataset.fallback = '0';
+          img.addEventListener('error', () => {
+            const tier = Number(img.dataset.fallback || '0');
+            if (tier < 2) {
+              img.dataset.fallback = String(tier + 1);
+              img.src = fallbackTileUrl(zoom, tx, ty, tier + 1);
+            }
+          });
+          tileCache.set(key, img);
+          tilesEl.appendChild(img);
+        }
+        img.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+      }
+    }
+    for (const [key, img] of tileCache) {
+      if (!needed.has(key)) {
+        img.remove();
+        tileCache.delete(key);
+      }
+    }
+  }
+
+  function render() {
+    renderTiles();
+    const w = root.clientWidth || 720;
+    const h = root.clientHeight || 430;
+    svgEl.setAttribute('viewBox', `0 0 ${w} ${h}`);
+
+    const lines = [];
+    for (const o of state.activeOrders) {
+      if (Number.isFinite(Number(o.dp_lat)) && Number.isFinite(Number(o.dp_lng)) && Number.isFinite(Number(o.dest_lat)) && Number.isFinite(Number(o.dest_lng))) {
+        const p1 = toScreen(Number(o.dp_lat), Number(o.dp_lng));
+        const p2 = toScreen(Number(o.dest_lat), Number(o.dest_lng));
+        lines.push(`<line x1="${p1.x.toFixed(1)}" y1="${p1.y.toFixed(1)}" x2="${p2.x.toFixed(1)}" y2="${p2.y.toFixed(1)}" stroke="#2563eb" stroke-width="2.5" stroke-dasharray="6 5" opacity="0.65"/>`);
+      }
+    }
+    svgEl.innerHTML = lines.join('');
+
+    const escTxt = (s = '') => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const hubHtml = state.hubs.filter(x => Number.isFinite(Number(x.lat)) && Number.isFinite(Number(x.lng))).map(x => {
+      const pt = toScreen(Number(x.lat), Number(x.lng));
+      return `<div class="rmap-pin rmap-pin-hub" style="transform:translate(${pt.x.toFixed(1)}px,${pt.y.toFixed(1)}px)">
+        <span class="rmap-pin-badge">🏢</span>
+        <span class="rmap-pin-tag">${escTxt(x.name)}</span>
+      </div>`;
+    }).join('');
+    const custHtml = state.activeOrders.filter(o => Number.isFinite(Number(o.dest_lat)) && Number.isFinite(Number(o.dest_lng))).map(o => {
+      const pt = toScreen(Number(o.dest_lat), Number(o.dest_lng));
+      return `<div class="rmap-pin rmap-pin-cust" style="transform:translate(${pt.x.toFixed(1)}px,${pt.y.toFixed(1)}px)">
+        <span class="rmap-pin-badge" style="width:26px;height:26px;font-size:13px">🏠</span>
+        <span class="rmap-pin-tag">#${o.id}</span>
+      </div>`;
+    }).join('');
+    const riderHtml = state.riders.filter(r => Number.isFinite(Number(r.lat)) && Number.isFinite(Number(r.lng))).map(r => {
+      const pt = toScreen(Number(r.lat), Number(r.lng));
+      return `<div class="rmap-pin rmap-pin-rider" style="transform:translate(${pt.x.toFixed(1)}px,${pt.y.toFixed(1)}px)">
+        <span class="rmap-pulse"></span>
+        <span class="rmap-pin-badge">🛵</span>
+        <span class="rmap-pin-tag">${escTxt(r.name)}${r.activeOrderIds?.length ? ` (#${r.activeOrderIds[0]})` : ''}</span>
+      </div>`;
+    }).join('');
+
+    markersEl.innerHTML = `${hubHtml}${custHtml}${riderHtml}`;
+  }
+
+  root.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('.rmap-controls')) return;
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    root.setPointerCapture?.(e.pointerId);
+    if (activePointers.size === 2) {
+      dragging = false;
+      const pts = [...activePointers.values()];
+      pinchStartDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      pinchStartZoom = zoom;
+      return;
+    }
+    dragging = true;
+    const cw = latLngToWorld(centerLat, centerLng, zoom);
+    dragStart = { clientX: e.clientX, clientY: e.clientY, worldX: cw.x, worldY: cw.y };
+  });
+  root.addEventListener('pointermove', (e) => {
+    if (activePointers.has(e.pointerId)) activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (activePointers.size === 2 && pinchStartDist > 0) {
+      const pts = [...activePointers.values()];
+      const curDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      const nextZ = Math.max(4, Math.min(18, pinchStartZoom + Math.round(Math.log2(Math.max(0.25, curDist / pinchStartDist)))));
+      if (nextZ !== zoom) { zoom = nextZ; render(); }
+      return;
+    }
+    if (!dragging || !dragStart) return;
+    const dx = e.clientX - dragStart.clientX;
+    const dy = e.clientY - dragStart.clientY;
+    const nextCenter = worldToLatLng(dragStart.worldX - dx, dragStart.worldY - dy, zoom);
+    centerLat = clampLat(nextCenter.lat);
+    centerLng = nextCenter.lng;
+    render();
+  });
+  const endPtr = (e) => { activePointers.delete(e.pointerId); if (activePointers.size < 2) pinchStartDist = 0; dragging = false; };
+  root.addEventListener('pointerup', endPtr);
+  root.addEventListener('pointercancel', endPtr);
+  root.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const nextZ = Math.max(4, Math.min(18, zoom + (e.deltaY < 0 ? 1 : -1)));
+    if (nextZ !== zoom) { zoom = nextZ; render(); }
+  }, { passive: false });
+  root.querySelectorAll('[data-rmap-zoom]').forEach(btn => btn.addEventListener('click', () => {
+    zoom = Math.max(4, Math.min(18, zoom + Number(btn.dataset.rmapZoom)));
+    render();
+  }));
+  root.querySelector('[data-rmap-fit]')?.addEventListener('click', () => fitBounds());
+
+  const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
+    if (!didInitialFit && root.clientWidth > 0 && root.clientHeight > 0) {
+      didInitialFit = true;
+      fitBounds();
+    } else render();
+  }) : null;
+  ro?.observe(root);
+  setTimeout(() => { if (!didInitialFit) { didInitialFit = true; fitBounds(); } }, 120);
+
+  return {
+    update(next = {}) {
+      state = { ...state, ...next };
+      render();
+    },
+    focusPoint(lat, lng, targetZoom = 15) {
+      if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) return;
+      centerLat = clampLat(Number(lat));
+      centerLng = Number(lng);
+      zoom = Math.max(zoom, targetZoom);
+      render();
+    },
+    fitBounds,
+    destroy() { ro?.disconnect(); tileCache.clear(); container.innerHTML = ''; },
+  };
+}
