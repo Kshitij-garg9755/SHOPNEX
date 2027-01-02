@@ -1,5 +1,5 @@
 import { mount3DViewer, MODEL_3D_GROUPS } from '/engine3d.js?v=20261229-pbr';
-import { mountRealMap } from '/realmap.js?v=20270102-mapfix';
+import { mountRealMap } from '/realmap.js?v=20270102-hubs';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -1204,9 +1204,30 @@ async function renderOrdersTab(content) {
     isAdmin ? api('/api/admin/payment-settings').catch(() => ({ shippingFee: 0, freeShippingMin: 499 })) : Promise.resolve(null),
   ]);
   const partners = data.deliveryPartners || [];
+  const hubs = data.hubs || [];
 
-    const hub = payCfg.instantHub || { hubLabel: 'SHOPNEX Dark Store', hubPincode: '452001', hubLat: 22.7196, hubLng: 75.8577, maxKm: 2 };
+    const hub = (payCfg && payCfg.instantHub) || { hubLabel: 'SHOPNEX Dark Store', hubPincode: '452001', hubLat: 22.7196, hubLng: 75.8577, maxKm: 2 };
     content.innerHTML = `
+    ${isAdmin ? `
+    <div class="card" style="margin-bottom:14px">
+      <div class="card-body">
+        <strong style="font-size:13px;display:block;margin-bottom:4px">🏢 Admin Delivery Hubs (Visible Only to Admin &amp; Delivery Partners)</strong>
+        <span style="font-size:11px;color:var(--muted);display:block;margin-bottom:10px">Jahan-jahan aap Hub create karenge, Delivery Man ko sabhi Hubs + Nearest Hub dikhega aur naye orders automatic nearest Hub se assign honge (Customer ko Hub nahi dikhega).</span>
+        <form id="adm-new-hub-form" style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-bottom:10px">
+          <div class="field" style="margin:0;min-width:140px"><label style="font-size:10px">Hub Name</label><input name="name" required placeholder="e.g. Katni Main Hub" style="height:32px" /></div>
+          <div class="field" style="margin:0;min-width:110px"><label style="font-size:10px">City</label><input name="city" placeholder="Katni" style="height:32px" /></div>
+          <div class="field" style="margin:0;width:90px"><label style="font-size:10px">PIN</label><input name="pincode" placeholder="483334" style="height:32px" /></div>
+          <div class="field" style="margin:0;min-width:160px;flex:1"><label style="font-size:10px">Address</label><input name="address" placeholder="Station Road, Katni" style="height:32px" /></div>
+          <div class="field" style="margin:0;width:100px"><label style="font-size:10px">Lat</label><input id="adm-nhub-lat" name="lat" type="number" step="any" required placeholder="23.83" style="height:32px" /></div>
+          <div class="field" style="margin:0;width:100px"><label style="font-size:10px">Lng</label><input id="adm-nhub-lng" name="lng" type="number" step="any" required placeholder="80.39" style="height:32px" /></div>
+          <button type="button" class="btn btn-outline btn-sm" id="adm-nhub-gps" style="height:32px">📡 My GPS</button>
+          <button type="submit" class="btn btn-primary btn-sm" style="height:32px">＋ Add Hub</button>
+        </form>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          ${hubs.length ? hubs.map(h => `<span class="pill pill-blue" style="display:inline-flex;align-items:center;gap:6px">🏢 ${esc(h.name)} (${esc(h.city || h.pincode || '')}) <button type="button" data-del-hub="${h.id}" style="border:0;background:none;color:#dc2626;font-weight:900;cursor:pointer;padding:0">×</button></span>`).join('') : '<span style="font-size:11px;color:var(--muted)">No custom hubs created yet — add your Hub above!</span>'}
+        </div>
+      </div>
+    </div>` : ''}
     ${payCfg ? `
     <div class="card" style="margin-bottom:14px">
       <div class="card-body">
@@ -1311,6 +1332,11 @@ async function renderOrdersTab(content) {
             <option value="0">Unassigned</option>
             ${partners.map(dp => `<option value="${dp.id}" ${o.delivery_partner_id === dp.id ? 'selected' : ''}>🚚 ${esc(dp.name)}</option>`).join('')}
           </select>
+          ${hubs.length ? `
+            <select class="select-input" style="height:28px;font-size:10.5px;min-width:155px;margin-top:4px;background:#eff6ff;border-color:#bfdbfe" data-assign-hub="${o.id}" title="Parcel Pickup Hub">
+              <option value="0">🏢 ${esc(o.hub_name || 'Select Pickup Hub')}</option>
+              ${hubs.map(h => `<option value="${h.id}" ${o.hub_id === h.id ? 'selected' : ''}>🏢 ${esc(h.name)}</option>`).join('')}
+            </select>` : (o.hub_name ? `<div style="font-size:10px;color:#1e3a8a;margin-top:3px;font-weight:700">🏢 Hub: ${esc(o.hub_name)}</div>` : '')}
           ${o.delivery_notes ? `<div style="font-size:10px;color:var(--muted);margin-top:3px">Note: ${esc(o.delivery_notes)}</div>` : ''}
         </td>
         <td>
@@ -1377,6 +1403,15 @@ async function renderOrdersTab(content) {
         renderOrdersTab(content);
       } catch (err) { showToast(err.message); }
     }));
+    $$('[data-assign-hub]', tbody).forEach(sel => sel.addEventListener('change', async () => {
+      const hubId = Number(sel.value);
+      if (!hubId) return;
+      try {
+        await api(`/api/admin/orders/${sel.dataset.assignHub}/hub`, { method: 'PATCH', body: JSON.stringify({ hubId }) });
+        showToast('🏢 Parcel Pickup Hub updated!');
+        renderOrdersTab(content);
+      } catch (err) { showToast(err.message); }
+    }));
 
     $$('[data-adm-ostatus]', tbody).forEach(sel => sel.addEventListener('change', async () => {
       try {
@@ -1400,6 +1435,33 @@ async function renderOrdersTab(content) {
   paintOrders();
   $('#adm-order-search').addEventListener('input', (e) => { state.orderSearch = e.target.value; paintOrders(); });
   $('#adm-order-status').addEventListener('change', (e) => { state.orderStatusFilter = e.target.value; paintOrders(); });
+  $('#adm-nhub-gps')?.addEventListener('click', () => {
+    if (!navigator.geolocation) return showToast('Browser GPS unavailable.');
+    navigator.geolocation.getCurrentPosition((pos) => {
+      $('#adm-nhub-lat').value = Number(pos.coords.latitude.toFixed(6));
+      $('#adm-nhub-lng').value = Number(pos.coords.longitude.toFixed(6));
+      showToast('📍 Hub GPS filled — click + Add Hub!');
+    }, () => showToast('Location permission denied.'));
+  });
+  $('#adm-new-hub-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(e.currentTarget).entries());
+    try {
+      await api('/api/admin/hubs', {
+        method: 'POST',
+        body: JSON.stringify({ name: fd.name, city: fd.city, pincode: fd.pincode, address: fd.address, lat: Number(fd.lat), lng: Number(fd.lng) }),
+      });
+      showToast(`🏢 Hub "${fd.name}" created & shared with Delivery Partners!`);
+      renderOrdersTab(content);
+    } catch (err) { showToast(err.message); }
+  });
+  $$('[data-del-hub]', content).forEach(btn => btn.addEventListener('click', async () => {
+    try {
+      await api(`/api/admin/hubs/${btn.dataset.delHub}`, { method: 'DELETE' });
+      showToast('Hub removed.');
+      renderOrdersTab(content);
+    } catch (err) { showToast(err.message); }
+  }));
   $('#adm-hub-gps')?.addEventListener('click', () => {
     if (!navigator.geolocation) return showToast('Browser GPS unavailable.');
     navigator.geolocation.getCurrentPosition((pos) => {
@@ -1518,7 +1580,7 @@ async function openAdminLiveMapModal(orderId, content) {
         </div>
       `;
       mapCtrl = mountRealMap($('#adm-real-map', body), {
-        hubLat: t.hubLat, hubLng: t.hubLng, hubLabel: t.hubLabel,
+        hubLat: t.hubLat, hubLng: t.hubLng, hubLabel: t.hubLabel, showHub: t.showHub !== false,
         destLat: t.destLat, destLng: t.destLng, custGpsShared: t.custGpsShared,
         dpLat: t.dpLat, dpLng: t.dpLng, dpLabel: t.deliveryPartnerName || 'Delivery Boy',
       });

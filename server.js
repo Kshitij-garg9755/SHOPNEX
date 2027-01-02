@@ -295,7 +295,23 @@ addColumnIfMissing('users', 'referred_by', 'INTEGER');
 addColumnIfMissing('products', 'variants_json', "TEXT NOT NULL DEFAULT '[]'");
 addColumnIfMissing('order_items', 'variant', "TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('orders', 'obd_checked', 'INTEGER NOT NULL DEFAULT 0');
+addColumnIfMissing('orders', 'hub_id', 'INTEGER');
+addColumnIfMissing('orders', 'hub_name', "TEXT NOT NULL DEFAULT ''");
+addColumnIfMissing('orders', 'hub_lat', 'REAL');
+addColumnIfMissing('orders', 'hub_lng', 'REAL');
+addColumnIfMissing('orders', 'hub_address', "TEXT NOT NULL DEFAULT ''");
 addColumnIfMissing('reviews', 'images_json', "TEXT NOT NULL DEFAULT '[]'");
+db.exec(`CREATE TABLE IF NOT EXISTS hubs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  city TEXT NOT NULL DEFAULT '',
+  pincode TEXT NOT NULL DEFAULT '',
+  address TEXT NOT NULL DEFAULT '',
+  lat REAL NOT NULL,
+  lng REAL NOT NULL,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);`);
 db.exec(`CREATE TABLE IF NOT EXISTS product_questions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   product_id INTEGER NOT NULL,
@@ -1373,26 +1389,71 @@ const estimateEtaMins = (km) => (!Number.isFinite(km) ? 20 : Math.max(1, Math.mi
 
 function coordsForPincode(pincode = '560001') {
   const clean = String(pincode).replace(/\D/g, '').padEnd(6, '0');
-  const centers = {
-    '1': [28.6139, 77.2090, 'New Delhi Hub'],
-    '2': [26.8467, 80.9462, 'Lucknow Hub'],
-    '3': [26.9124, 75.7873, 'Jaipur Hub'],
-    '4': [19.0760, 72.8777, 'Mumbai Central Hub'],
-    '5': [12.9716, 77.5946, 'Bengaluru Fulfillment Hub'],
-    '6': [13.0827, 80.2707, 'Chennai Express Hub'],
-    '7': [22.5726, 88.3639, 'Kolkata East Hub'],
-    '8': [25.5941, 85.1376, 'Patna Regional Hub'],
-    '9': [30.7333, 76.7794, 'Chandigarh North Hub'],
-  };
-  const [baseLat, baseLng, hubLabel] = centers[clean[0]] || [12.9716, 77.5946, 'SHOPNEX Express Hub'];
+  // Specific MP / central India PIN prefixes (45-48 = Madhya Pradesh, not Mumbai!)
+  const p2 = clean.slice(0, 2);
+  let baseLat, baseLng, hubLabel;
+  if (['45', '46', '47', '48'].includes(p2)) {
+    const mpCenters = {
+      '45': [22.7196, 75.8577, 'Indore Hub'],
+      '46': [23.2599, 77.4126, 'Bhopal Hub'],
+      '47': [26.2183, 78.1828, 'Gwalior Hub'],
+      '48': [23.1815, 79.9864, 'Jabalpur / Katni Hub'],
+    };
+    [baseLat, baseLng, hubLabel] = mpCenters[p2];
+  } else {
+    const centers = {
+      '1': [28.6139, 77.2090, 'New Delhi Hub'],
+      '2': [26.8467, 80.9462, 'Lucknow Hub'],
+      '3': [26.9124, 75.7873, 'Jaipur Hub'],
+      '4': [19.0760, 72.8777, 'Mumbai Central Hub'],
+      '5': [12.9716, 77.5946, 'Bengaluru Fulfillment Hub'],
+      '6': [13.0827, 80.2707, 'Chennai Express Hub'],
+      '7': [22.5726, 88.3639, 'Kolkata East Hub'],
+      '8': [25.5941, 85.1376, 'Patna Regional Hub'],
+      '9': [30.7333, 76.7794, 'Chandigarh North Hub'],
+    };
+    [baseLat, baseLng, hubLabel] = centers[clean[0]] || [23.1815, 79.9864, 'SHOPNEX Express Hub'];
+  }
   const d1 = ((Number(clean.slice(2, 4)) % 20) - 10) * 0.004;
   const d2 = ((Number(clean.slice(4, 6)) % 20) - 10) * 0.004;
   return {
-    hubLat: Number((baseLat - 0.032).toFixed(5)),
-    hubLng: Number((baseLng - 0.036).toFixed(5)),
-    destLat: Number((baseLat + d1 + 0.025).toFixed(5)),
-    destLng: Number((baseLng + d2 + 0.028).toFixed(5)),
+    hubLat: Number((baseLat - 0.022).toFixed(5)),
+    hubLng: Number((baseLng - 0.026).toFixed(5)),
+    destLat: Number((baseLat + d1 + 0.015).toFixed(5)),
+    destLng: Number((baseLng + d2 + 0.018).toFixed(5)),
     hubLabel,
+  };
+}
+
+function findNearestActiveHub(targetLat, targetLng, fallbackPincode = '452001') {
+  const hubs = db.prepare('SELECT * FROM hubs WHERE is_active=1 ORDER BY id DESC').all();
+  if (hubs.length) {
+    let best = hubs[0];
+    let bestDist = Infinity;
+    for (const h of hubs) {
+      const d = haversineKm(targetLat, targetLng, Number(h.lat), Number(h.lng));
+      if (Number.isFinite(d) && d < bestDist) {
+        bestDist = d;
+        best = h;
+      }
+    }
+    return {
+      hubId: best.id,
+      hubName: best.name,
+      hubAddress: [best.address, best.city, best.pincode].filter(Boolean).join(', '),
+      hubLat: Number(best.lat),
+      hubLng: Number(best.lng),
+      distanceKm: Number.isFinite(bestDist) ? bestDist : null,
+    };
+  }
+  const c = coordsForPincode(fallbackPincode);
+  return {
+    hubId: null,
+    hubName: c.hubLabel,
+    hubAddress: fallbackPincode,
+    hubLat: c.hubLat,
+    hubLng: c.hubLng,
+    distanceKm: null,
   };
 }
 
@@ -2227,6 +2288,64 @@ async function api(req, res, url) {
       const cfg = getSmtpConfig();
       return sendJson(res, 200, { ok: true, configured: cfg.configured });
     }
+    if (path === '/api/admin/hubs' && method === 'POST') {
+      const body = await readBody(req);
+      const name = text(body.name, 90);
+      const city = text(body.city, 60);
+      const pincode = text(body.pincode, 12);
+      const address = text(body.address, 200);
+      const lat = Number(body.lat);
+      const lng = Number(body.lng);
+      if (!name || !Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+        return fail(res, 400, 'Enter Hub Name and valid Latitude / Longitude.');
+      }
+      const r = db.prepare('INSERT INTO hubs(name,city,pincode,address,lat,lng,is_active) VALUES(?,?,?,?,?,?,1)')
+        .run(name, city, pincode, address, Number(lat.toFixed(6)), Number(lng.toFixed(6)));
+      const created = db.prepare('SELECT * FROM hubs WHERE id=?').get(r.lastInsertRowid);
+      notifyRoles(['delivery'], {
+        type: 'HUB',
+        title: `🏢 New Pickup Hub Added: ${name}`,
+        message: `${[address, city, pincode].filter(Boolean).join(', ') || 'New hub ready for parcel pickups.'}`,
+        linkTab: 'hubs',
+      });
+      return sendJson(res, 201, { hub: created });
+    }
+
+    const adminHubDel = path.match(/^\/api\/admin\/hubs\/(\d+)$/);
+    if (adminHubDel && method === 'DELETE') {
+      const id = Number(adminHubDel[1]);
+      const upd = db.prepare('UPDATE hubs SET is_active=0 WHERE id=?').run(id);
+      return upd.changes ? sendJson(res, 200, { ok: true }) : fail(res, 404, 'Hub not found.');
+    }
+
+    const adminOrderHub = path.match(/^\/api\/admin\/orders\/(\d+)\/hub$/);
+    if (adminOrderHub && method === 'PATCH') {
+      const orderId = Number(adminOrderHub[1]);
+      const body = await readBody(req);
+      const hubId = Number(body.hubId);
+      const hub = db.prepare('SELECT * FROM hubs WHERE id=? AND is_active=1').get(hubId);
+      if (!hub) return fail(res, 404, 'Selected Hub not found.');
+      const ord = db.prepare('SELECT id,status,delivery_partner_id FROM orders WHERE id=?').get(orderId);
+      if (!ord) return fail(res, 404, 'Order not found.');
+      const hubAddr = [hub.address, hub.city, hub.pincode].filter(Boolean).join(', ');
+      db.prepare('UPDATE orders SET hub_id=?, hub_name=?, hub_lat=?, hub_lng=?, hub_address=? WHERE id=?')
+        .run(hub.id, hub.name, hub.lat, hub.lng, hubAddr, orderId);
+      if (['CONFIRMED', 'PACKED'].includes(ord.status)) {
+        db.prepare('UPDATE orders SET dp_lat=?, dp_lng=?, dp_location_label=? WHERE id=?')
+          .run(hub.lat, hub.lng, `Parcel at ${hub.name}`, orderId);
+      }
+      if (ord.delivery_partner_id) {
+        notifyUsers([ord.delivery_partner_id], {
+          orderId,
+          type: 'HUB',
+          title: `🏢 Pickup Hub Updated for Order #${orderId}`,
+          message: `Pick up parcel from ${hub.name} (${hubAddr}).`,
+          linkTab: 'orders',
+        });
+      }
+      return sendJson(res, 200, { ok: true, hub });
+    }
+
     if (path === '/api/admin/festival' && method === 'GET') {
       return sendJson(res, 200, { active: getFestivalConfig(), presets: Object.values(FESTIVAL_PRESETS) });
     }
@@ -2699,13 +2818,16 @@ async function api(req, res, url) {
           );
         }
       }
-      const dispatchHubLat = deliveryMode === 'INSTANT' ? instantHub.hubLat : c.hubLat;
-      const dispatchHubLng = deliveryMode === 'INSTANT' ? instantHub.hubLng : c.hubLng;
-      const dispatchHubLabel = deliveryMode === 'INSTANT' ? instantHub.hubLabel : c.hubLabel;
+      const nearestHub = deliveryMode === 'INSTANT'
+        ? { hubId: null, hubName: instantHub.hubLabel, hubAddress: instantHub.hubPincode, hubLat: instantHub.hubLat, hubLng: instantHub.hubLng }
+        : findNearestActiveHub(destLatVal, destLngVal, cleanAddress.pincode);
+      const dispatchHubLat = nearestHub.hubLat;
+      const dispatchHubLng = nearestHub.hubLng;
+      const dispatchHubLabel = nearestHub.hubName;
       const custLocLabel = hasRealCustGps ? (text(body.customerLocLabel, 120) || 'Customer Live GPS at Checkout') : '';
       const nowIso = new Date().toISOString();
-      const order = db.prepare(`INSERT INTO orders(user_id,status,subtotal,shipping,total,discount,coupon_code,coins_used,coins_discount,wallet_used,payment_method,payment_ref,payment_status,delivery_mode,prescription_img,address_json,dp_lat,dp_lng,dp_location_label,dp_eta_mins,dp_updated_at,dest_lat,dest_lng,cust_gps_shared,cust_loc_updated_at,cust_loc_label)
-        VALUES(?,'CONFIRMED',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(user.id, subtotal, shipping, total, coupon.discount + coinsDiscount, coupon.code, coinsUsed, coinsDiscount, walletUsed, paymentMethod, finalPaymentRef, paymentStatus, deliveryMode, prescriptionImg, JSON.stringify(cleanAddress), dispatchHubLat, dispatchHubLng, deliveryMode === 'INSTANT' ? `⚡ Instant ${initialEtaMins}-Min Dispatch · ${dispatchHubLabel}` : dispatchHubLabel, initialEtaMins, nowIso, destLatVal, destLngVal, hasRealCustGps ? 1 : 0, hasRealCustGps ? nowIso : '', custLocLabel);
+      const order = db.prepare(`INSERT INTO orders(user_id,status,subtotal,shipping,total,discount,coupon_code,coins_used,coins_discount,wallet_used,payment_method,payment_ref,payment_status,delivery_mode,prescription_img,address_json,hub_id,hub_name,hub_lat,hub_lng,hub_address,dp_lat,dp_lng,dp_location_label,dp_eta_mins,dp_updated_at,dest_lat,dest_lng,cust_gps_shared,cust_loc_updated_at,cust_loc_label)
+        VALUES(?,'CONFIRMED',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(user.id, subtotal, shipping, total, coupon.discount + coinsDiscount, coupon.code, coinsUsed, coinsDiscount, walletUsed, paymentMethod, finalPaymentRef, paymentStatus, deliveryMode, prescriptionImg, JSON.stringify(cleanAddress), nearestHub.hubId, dispatchHubLabel, dispatchHubLat, dispatchHubLng, nearestHub.hubAddress || '', dispatchHubLat, dispatchHubLng, deliveryMode === 'INSTANT' ? `⚡ Instant ${initialEtaMins}-Min Dispatch · ${dispatchHubLabel}` : `Ready at ${dispatchHubLabel}`, initialEtaMins, nowIso, destLatVal, destLngVal, hasRealCustGps ? 1 : 0, hasRealCustGps ? nowIso : '', custLocLabel);
       const orderId = Number(order.lastInsertRowid);
       if (coupon.referralId) {
         db.prepare('UPDATE referrals SET is_used=1, used_order_id=? WHERE id=?').run(orderId, coupon.referralId);
@@ -2792,6 +2914,24 @@ async function api(req, res, url) {
       });
     } catch (err) { try { db.exec('ROLLBACK'); } catch {} return fail(res, err.status || 500, err.status ? err.message : 'Could not place the order.'); }
   }
+  if (path === '/api/hubs' && method === 'GET') {
+    if (!user || !['delivery', 'manager', 'admin'].includes(user.role)) {
+      return fail(res, user ? 403 : 401, 'Hub locations are visible only to Delivery Partners and Admin.');
+    }
+    const rawLat = Number(url.searchParams.get('lat'));
+    const rawLng = Number(url.searchParams.get('lng'));
+    const hasPos = Number.isFinite(rawLat) && Number.isFinite(rawLng);
+    let hubs = db.prepare('SELECT * FROM hubs WHERE is_active=1 ORDER BY id DESC').all().map(h => {
+      const distanceKm = hasPos ? haversineKm(rawLat, rawLng, Number(h.lat), Number(h.lng)) : null;
+      return { ...h, distanceKm };
+    });
+    if (hasPos) {
+      hubs.sort((a, b) => (a.distanceKm ?? 99999) - (b.distanceKm ?? 99999));
+    }
+    hubs = hubs.map((h, idx) => ({ ...h, isNearest: hasPos && idx === 0 }));
+    return sendJson(res, 200, { hubs });
+  }
+
   if (path === '/api/orders' && method === 'GET') {
     if (!user) return fail(res, 401, 'Sign in to view orders.');
     const mineOnly = url.searchParams.get('mine') === '1';
@@ -2827,14 +2967,16 @@ async function api(req, res, url) {
         WHERE o.user_id=? ORDER BY o.created_at DESC LIMIT 50`).all(user.id);
     }
     const items = db.prepare('SELECT i.*,p.seller_id FROM order_items i JOIN products p ON p.id=i.product_id WHERE order_id=?');
+    const canSeeHub = !mineOnly && ['admin', 'manager', 'delivery'].includes(user.role);
     const sanitizeOrderRow = (order) => {
-      const { delivery_otp_hash, delivery_otp_expires, delivery_otp_preview, customer_email, ...rest } = order;
+      const { delivery_otp_hash, delivery_otp_expires, delivery_otp_preview, customer_email, hub_id, hub_name, hub_lat, hub_lng, hub_address, ...rest } = order;
       const out = {
         ...rest,
         customer_email: ['admin', 'manager'].includes(user.role) ? customer_email : undefined,
         customer_email_masked: customer_email ? customer_email.replace(/^(.)([^@]*)(@.*)$/, (_, a, b, c) => `${a}${'*'.repeat(Math.min(6, Math.max(2, b.length)))}${c}`) : '',
         delivery_otp_active: Boolean(delivery_otp_hash && Number(delivery_otp_expires) > Date.now()),
         delivery_otp_preview: order.user_id === user.id ? (delivery_otp_preview || '') : undefined,
+        ...(canSeeHub ? { hub_id, hub_name, hub_lat, hub_lng, hub_address } : {}),
       };
       return out;
     };
@@ -2844,7 +2986,8 @@ async function api(req, res, url) {
     const deliveryPartners = ['admin', 'manager'].includes(user.role)
       ? db.prepare("SELECT id,name,email,phone FROM users WHERE role='delivery' AND is_active=1 ORDER BY name").all()
       : undefined;
-    return sendJson(res, 200, { orders: visibleRows, deliveryPartners });
+    const hubs = canSeeHub ? db.prepare('SELECT * FROM hubs WHERE is_active=1 ORDER BY id DESC').all() : undefined;
+    return sendJson(res, 200, { orders: visibleRows, deliveryPartners, hubs });
   }
   const assignDeliveryMatch = path.match(/^\/api\/orders\/(\d+)\/assign-delivery$/);
   if (assignDeliveryMatch && method === 'PATCH') {
@@ -3250,16 +3393,22 @@ async function api(req, res, url) {
     const c = coordsForPincode(addr.pincode || '560001');
     const items = db.prepare('SELECT product_id,title,image,price,quantity FROM order_items WHERE order_id=?').all(id);
     const events = db.prepare('SELECT id,status,location_label,lat,lng,eta_mins,note,updated_by,created_at FROM order_tracking_events WHERE order_id=? ORDER BY id DESC LIMIT 30').all(id);
+    const canSeeHub = ['delivery', 'manager', 'admin'].includes(user.role);
+    const actualHubLat = order.hub_lat ?? c.hubLat;
+    const actualHubLng = order.hub_lng ?? c.hubLng;
+    const actualHubLabel = order.hub_name || c.hubLabel;
     const destLatVal = order.dest_lat ?? c.destLat;
     const destLngVal = order.dest_lng ?? c.destLng;
-    const dpLatVal = order.dp_lat ?? c.hubLat;
-    const dpLngVal = order.dp_lng ?? c.hubLng;
+    const dpLatVal = order.dp_lat ?? actualHubLat;
+    const dpLngVal = order.dp_lng ?? actualHubLng;
     return sendJson(res, 200, {
       id: order.id,
       status: order.status,
-      hubLat: c.hubLat,
-      hubLng: c.hubLng,
-      hubLabel: c.hubLabel,
+      showHub: canSeeHub,
+      hubLat: canSeeHub ? actualHubLat : null,
+      hubLng: canSeeHub ? actualHubLng : null,
+      hubLabel: canSeeHub ? actualHubLabel : '',
+      hubAddress: canSeeHub ? (order.hub_address || '') : '',
       destLat: destLatVal,
       destLng: destLngVal,
       dpLat: dpLatVal,

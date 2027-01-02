@@ -51,6 +51,7 @@ export function mountRealMap(container, initialOpts = {}) {
     dpLat: initialOpts.dpLat ?? 12.98,
     dpLng: initialOpts.dpLng ?? 77.6,
     dpLabel: initialOpts.dpLabel || 'Delivery Partner',
+    showHub: initialOpts.showHub !== false,
     routePoints: Array.isArray(initialOpts.routePoints) ? initialOpts.routePoints : null,
     pickMode: false,
     onPick: initialOpts.onPick || null,
@@ -89,11 +90,11 @@ export function mountRealMap(container, initialOpts = {}) {
   let pinchStartZoom = zoom;
   let didInitialFit = false;
 
-  function fitBounds(includeHub = true) {
+  function fitBounds(includeHub = state.showHub) {
     const pts = [
       [state.dpLat, state.dpLng],
       [state.destLat, state.destLng],
-      ...(includeHub ? [[state.hubLat, state.hubLng]] : []),
+      ...(includeHub && Number.isFinite(state.hubLat) && Number.isFinite(state.hubLng) ? [[state.hubLat, state.hubLng]] : []),
     ].filter(([a, b]) => Number.isFinite(a) && Number.isFinite(b));
     if (!pts.length) return;
     const minLat = Math.min(...pts.map(p => p[0]));
@@ -181,7 +182,8 @@ export function mountRealMap(container, initialOpts = {}) {
     const h = root.clientHeight || 280;
     svgEl.setAttribute('viewBox', `0 0 ${w} ${h}`);
 
-    const hubPt = toScreen(state.hubLat, state.hubLng);
+    const showHubPin = Boolean(state.showHub && Number.isFinite(state.hubLat) && Number.isFinite(state.hubLng));
+    const hubPt = showHubPin ? toScreen(state.hubLat, state.hubLng) : null;
     const dpPt = toScreen(state.dpLat, state.dpLng);
     const destPt = toScreen(state.destLat, state.destLng);
 
@@ -191,17 +193,17 @@ export function mountRealMap(container, initialOpts = {}) {
     const polyStr = routeCoords.map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
 
     svgEl.innerHTML = `
-      <line x1="${hubPt.x.toFixed(1)}" y1="${hubPt.y.toFixed(1)}" x2="${dpPt.x.toFixed(1)}" y2="${dpPt.y.toFixed(1)}"
-        stroke="#64748b" stroke-width="3" stroke-dasharray="6 6" opacity="0.65"/>
+      ${showHubPin ? `<line x1="${hubPt.x.toFixed(1)}" y1="${hubPt.y.toFixed(1)}" x2="${dpPt.x.toFixed(1)}" y2="${dpPt.y.toFixed(1)}"
+        stroke="#64748b" stroke-width="3" stroke-dasharray="6 6" opacity="0.65"/>` : ''}
       <polyline points="${polyStr}" fill="none" stroke="#1d4ed8" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" opacity="0.28"/>
       <polyline points="${polyStr}" fill="none" stroke="#2563eb" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="9 6"/>
     `;
 
     markersEl.innerHTML = `
-      <div class="rmap-pin rmap-pin-hub" style="transform:translate(${hubPt.x.toFixed(1)}px,${hubPt.y.toFixed(1)}px)">
+      ${showHubPin ? `<div class="rmap-pin rmap-pin-hub" style="transform:translate(${hubPt.x.toFixed(1)}px,${hubPt.y.toFixed(1)}px)">
         <span class="rmap-pin-badge">🏢</span>
-        <span class="rmap-pin-tag">Hub</span>
-      </div>
+        <span class="rmap-pin-tag">${state.hubLabel || 'Hub'}</span>
+      </div>` : ''}
       <div class="rmap-pin rmap-pin-cust ${state.custGpsShared ? 'live-shared' : ''}" style="transform:translate(${destPt.x.toFixed(1)}px,${destPt.y.toFixed(1)}px)">
         <span class="rmap-pin-badge">🏠</span>
         <span class="rmap-pin-tag">${state.custGpsShared ? 'Customer Live GPS ✓' : 'Customer (PIN)'}</span>

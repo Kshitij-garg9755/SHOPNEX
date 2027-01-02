@@ -1,6 +1,6 @@
 import { mount3DViewer, MODEL_3D_GROUPS } from '/engine3d.js?v=20261229-pbr';
 import { renderQrSvg } from '/qr.js';
-import { mountRealMap } from '/realmap.js?v=20270102-mapfix';
+import { mountRealMap } from '/realmap.js?v=20270102-hubs';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -2761,7 +2761,7 @@ async function openLiveTracker(orderId) {
 
         const mapHost = $('#live-real-map', body);
         realMapCtrl = mountRealMap(mapHost, {
-          hubLat: t.hubLat, hubLng: t.hubLng, hubLabel: t.hubLabel,
+          hubLat: t.hubLat, hubLng: t.hubLng, hubLabel: t.hubLabel, showHub: Boolean(t.showHub),
           destLat: t.destLat, destLng: t.destLng, destLabel: t.custLocLabel || 'Customer', custGpsShared: t.custGpsShared,
           dpLat: t.dpLat, dpLng: t.dpLng, dpLabel: t.deliveryPartnerName || 'Delivery Partner',
           onPick: async (lat, lng) => {
@@ -2950,7 +2950,7 @@ async function openLiveTracker(orderId) {
       if (stepEl) stepEl.innerHTML = orderStepperHTML(t.status);
 
       realMapCtrl?.update({
-        hubLat: t.hubLat, hubLng: t.hubLng, hubLabel: t.hubLabel,
+        hubLat: t.hubLat, hubLng: t.hubLng, hubLabel: t.hubLabel, showHub: Boolean(t.showHub),
         destLat: t.destLat, destLng: t.destLng, destLabel: t.custLocLabel || 'Customer', custGpsShared: t.custGpsShared,
         dpLat: t.dpLat, dpLng: t.dpLng, dpLabel: t.deliveryPartnerName || 'Delivery Partner',
       });
@@ -3065,6 +3065,7 @@ function orderRowsHTML(orders, user, forceCustomerView = false) {
           ${phone ? `· <a href="tel:${escapeHTML(phone)}" style="color:var(--blue);font-weight:700">📞 ${escapeHTML(phone)}</a>` : ''}
         </div>
         <div style="font-size:11px;color:var(--muted);margin-top:3px">📍 ${escapeHTML([addr.line1, addr.city, addr.state, addr.pincode].filter(Boolean).join(', '))}</div>
+        ${order.hub_name ? `<div style="font-size:11px;margin-top:5px;padding:6px 9px;border-radius:8px;background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;font-weight:700">🏢 Pickup Hub: <strong>${escapeHTML(order.hub_name)}</strong>${order.hub_address ? ` (${escapeHTML(order.hub_address)})` : ''}${Number.isFinite(Number(order.hub_lat)) && Number.isFinite(Number(order.hub_lng)) ? ` · <a href="https://www.google.com/maps/dir/?api=1&destination=${order.hub_lat},${order.hub_lng}" target="_blank" rel="noopener" style="color:var(--blue);text-decoration:underline">🧭 Go to Hub ↗</a>` : ''}</div>` : ''}
         <div style="font-size:11px;margin-top:5px;color:${order.cust_gps_shared ? '#15803d' : '#b45309'};font-weight:700">
           ${order.cust_gps_shared ? `🏠 Customer Shared Live GPS ✓ (${Number(order.dest_lat).toFixed(4)}, ${Number(order.dest_lng).toFixed(4)})` : '🏠 Destination PIN Estimate (Customer can share exact GPS)'}
           ${order.dest_lat && order.dest_lng ? ` · <a href="https://www.google.com/maps/dir/?api=1&destination=${order.dest_lat},${order.dest_lng}" target="_blank" rel="noopener" style="color:var(--blue);text-decoration:underline">🧭 Navigate in Google Maps ↗</a>` : ''}
@@ -3184,7 +3185,7 @@ async function openDashboard(tab = 'overview') {
   const isDelivery = user.role === 'delivery';
   const staff = ['seller', 'manager', 'admin', 'delivery'].includes(user.role);
   const allowed = isDelivery
-    ? ['overview', 'orders', 'my-orders', 'wallet', 'refer', 'support', 'account']
+    ? ['overview', 'hubs', 'orders', 'my-orders', 'wallet', 'refer', 'support', 'account']
     : user.role === 'admin'
       ? ['overview', 'products', 'orders', 'my-orders', 'wallet', 'refer', 'support', 'people', 'account']
       : user.role === 'manager'
@@ -3194,7 +3195,7 @@ async function openDashboard(tab = 'overview') {
           : ['orders', 'wallet', 'refer', 'support', 'account'];
   if (!allowed.includes(tab)) tab = allowed[0];
 
-  showOverlay(`<section class="modal wide" role="dialog" aria-modal="true" aria-label="SHOPNEX workspace"><div class="modal-head"><div><div class="modal-kicker">${isDelivery ? 'DELIVERY PARTNER HUB' : staff ? 'SHOPNEX WORKSPACE' : 'MY ACCOUNT'}</div><h2>${staff ? `${roleNames[user.role]} Studio` : 'Orders, Wallet, Support & Profile'}</h2></div><button class="close-button" aria-label="Close">×</button></div><div class="dashboard"><aside class="dash-sidebar"><div class="dash-user">${userAvatarHTML(user, 42)}<div style="min-width:0"><strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHTML(user.name)}</strong><small>${roleNames[user.role]}</small></div></div><nav class="dash-nav">${allowed.map(view => `<button data-dash-tab="${view}" class="${view === tab ? 'active' : ''}">${view === 'overview' ? '◈ Overview' : view === 'products' ? '▦ Products' : view === 'my-orders' ? '🛍️ My Purchases' : view === 'orders' ? (isDelivery ? '🚚 Deliveries' : (staff ? '📦 Store Orders' : '📦 Orders')) : view === 'wallet' ? '💳 My Wallet' : view === 'refer' ? '🎁 Refer & Earn' : view === 'support' ? '🎧 Support' : view === 'people' ? '♙ People' : '👤 Profile'}</button>`).join('')}</nav></aside><div class="dash-content" id="dash-content"><div class="dash-empty">Loading workspace...</div></div></div></section>`, true);
+  showOverlay(`<section class="modal wide" role="dialog" aria-modal="true" aria-label="SHOPNEX workspace"><div class="modal-head"><div><div class="modal-kicker">${isDelivery ? 'DELIVERY PARTNER HUB' : staff ? 'SHOPNEX WORKSPACE' : 'MY ACCOUNT'}</div><h2>${staff ? `${roleNames[user.role]} Studio` : 'Orders, Wallet, Support & Profile'}</h2></div><button class="close-button" aria-label="Close">×</button></div><div class="dashboard"><aside class="dash-sidebar"><div class="dash-user">${userAvatarHTML(user, 42)}<div style="min-width:0"><strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHTML(user.name)}</strong><small>${roleNames[user.role]}</small></div></div><nav class="dash-nav">${allowed.map(view => `<button data-dash-tab="${view}" class="${view === tab ? 'active' : ''}">${view === 'overview' ? '◈ Overview' : view === 'hubs' ? '🏢 Hubs & Pickups' : view === 'products' ? '▦ Products' : view === 'my-orders' ? '🛍️ My Purchases' : view === 'orders' ? (isDelivery ? '🚚 Deliveries' : (staff ? '📦 Store Orders' : '📦 Orders')) : view === 'wallet' ? '💳 My Wallet' : view === 'refer' ? '🎁 Refer & Earn' : view === 'support' ? '🎧 Support' : view === 'people' ? '♙ People' : '👤 Profile'}</button>`).join('')}</nav></aside><div class="dash-content" id="dash-content"><div class="dash-empty">Loading workspace...</div></div></div></section>`, true);
   $$('[data-dash-tab]').forEach(button => button.addEventListener('click', () => openDashboard(button.dataset.dashTab)));
   const content = $('#dash-content');
 
@@ -3740,6 +3741,63 @@ async function openDashboard(tab = 'overview') {
           if (activeTicketId) await renderThread();
         } catch {}
       }, 4500);
+    } else if (tab === 'hubs') {
+      const [hubsRes, ordRes] = await Promise.all([api('/api/hubs'), api('/api/orders')]);
+      const allOrders = ordRes.orders || [];
+      const paintHubsTab = (hubsList) => {
+        const readyOrders = allOrders.filter(o => ['CONFIRMED', 'PACKED'].includes(o.status));
+        content.innerHTML = `
+          <div class="dash-toolbar">
+            <div>
+              <h3>🏢 Delivery Hubs &amp; Nearest Pickup Finder</h3>
+              <p class="dash-subtitle" style="margin:3px 0 0">Admin ke banaye sabhi Pickup Hubs aur aapka sabse nazdeeki (Nearest) Hub yahan dikhta hai.</p>
+            </div>
+            <button type="button" class="button button-blue" id="dp-find-nearest-hub" style="min-height:36px;padding:0 13px;font-size:11.5px">📍 Find Nearest Hub</button>
+          </div>
+          ${hubsList.length ? `<div style="display:grid;gap:10px;margin-bottom:16px">${hubsList.map(h => `
+            <div class="order-card" style="${h.isNearest ? 'border:2px solid #16a34a;background:#f0fdf4' : ''}">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                <div>
+                  <strong>🏢 ${escapeHTML(h.name)}</strong>
+                  ${h.isNearest ? '<span class="instant-pill" style="margin-left:6px">⭐ NEAREST HUB</span>' : ''}
+                  ${h.distanceKm !== null && h.distanceKm !== undefined ? `<span class="status-pill" style="margin-left:6px">${h.distanceKm} km away</span>` : ''}
+                </div>
+                <a class="button button-lime" href="https://www.google.com/maps/dir/?api=1&destination=${h.lat},${h.lng}" target="_blank" rel="noopener" style="min-height:32px;padding:0 12px;font-size:11px">🧭 Navigate to Hub ↗</a>
+              </div>
+              <div style="font-size:11.5px;color:var(--muted);margin-top:4px">📍 ${escapeHTML([h.address, h.city, h.pincode].filter(Boolean).join(', ') || `${h.lat}, ${h.lng}`)}</div>
+            </div>`).join('')}</div>` : '<div class="dash-empty" style="margin-bottom:14px">Admin ne abhi koi custom Hub add nahi kiya hai.</div>'}
+          <h4 style="margin:0 0 8px;font-size:13px">📦 Parcels Waiting for Pickup at Hubs (${readyOrders.length})</h4>
+          ${readyOrders.length ? readyOrders.map(o => `
+            <div class="order-card">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                <strong>Order #${o.id} · ${escapeHTML(o.hub_name || 'Assigned Hub')}</strong>
+                <button type="button" class="button button-lime" style="min-height:32px;padding:0 12px;font-size:11px" data-hub-claim="${o.id}">📦 Pick Up from Hub</button>
+              </div>
+              <div style="font-size:11px;color:var(--muted);margin-top:4px">${escapeHTML(o.hub_address || '')} · ${(o.items || []).map(i => `${escapeHTML(i.title)} ×${i.quantity}`).join(', ')}</div>
+            </div>`).join('') : '<div class="dash-empty">No parcels waiting at hubs right now.</div>'}
+        `;
+        $('#dp-find-nearest-hub', content)?.addEventListener('click', () => {
+          if (!navigator.geolocation) return showToast('GPS unavailable on this device.');
+          const btn = $('#dp-find-nearest-hub', content);
+          btn.disabled = true;
+          btn.textContent = 'Finding nearest hub...';
+          navigator.geolocation.getCurrentPosition(async (pos) => {
+            try {
+              const res = await api(`/api/hubs?lat=${pos.coords.latitude}&lng=${pos.coords.longitude}`);
+              paintHubsTab(res.hubs || []);
+              showToast('✓ Nearest Hub sorted by your live GPS!');
+            } catch (err) { showToast(err.message); btn.disabled = false; btn.textContent = '📍 Find Nearest Hub'; }
+          }, () => { btn.disabled = false; btn.textContent = '📍 Find Nearest Hub'; showToast('Location permission denied.'); });
+        });
+        $$('[data-hub-claim]', content).forEach(b => b.addEventListener('click', async () => {
+          try {
+            await api(`/api/orders/${b.dataset.hubClaim}/claim`, { method: 'POST' });
+            showToast(`📦 Parcel #${b.dataset.hubClaim} picked up from Hub!`);
+            openDashboard('orders');
+          } catch (err) { showToast(err.message); }
+        }));
+      };
+      paintHubsTab(hubsRes.hubs || []);
     } else if (tab === 'refer') {
       const refData = await api('/api/referrals/me');
       const shareUrl = `${location.origin}/?ref=${encodeURIComponent(refData.referralCode)}`;
