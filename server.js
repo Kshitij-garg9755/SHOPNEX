@@ -2293,13 +2293,27 @@ async function api(req, res, url) {
       return sendJson(res, 200, { ok: true, configured: cfg.configured });
     }
     if (path === '/api/admin/fleet-map' && method === 'GET') {
-      const hubs = db.prepare('SELECT id,name,city,pincode,address,lat,lng FROM hubs WHERE is_active=1 ORDER BY id DESC').all();
-      const activeOrders = db.prepare(`SELECT o.id,o.status,o.hub_id,o.hub_name,o.hub_lat,o.hub_lng,o.dp_lat,o.dp_lng,o.dp_location_label,o.dp_updated_at,o.dest_lat,o.dest_lng,o.delivery_partner_id,u.name AS customer_name
-        FROM orders o JOIN users u ON u.id=o.user_id
-        WHERE o.status NOT IN ('DELIVERED','CANCELLED') ORDER BY o.id DESC LIMIT 120`).all();
-      const riderRows = db.prepare("SELECT id,name,phone,last_lat,last_lng,last_loc_label,last_loc_at FROM users WHERE role='delivery' AND is_active=1 ORDER BY name").all();
       const validCoord = (la, ln) => la !== null && la !== undefined && ln !== null && ln !== undefined
         && Number.isFinite(Number(la)) && Number.isFinite(Number(ln)) && !(Number(la) === 0 && Number(ln) === 0);
+      const hubs = db.prepare('SELECT id,name,city,pincode,address,lat,lng FROM hubs WHERE is_active=1 ORDER BY id DESC').all();
+      const itemStmt = db.prepare('SELECT product_id,title,quantity,price FROM order_items WHERE order_id=?');
+      const activeOrders = db.prepare(`SELECT o.id,o.status,o.total,o.payment_method,o.address_json,o.hub_id,o.hub_name,o.hub_lat,o.hub_lng,o.dp_lat,o.dp_lng,o.dp_location_label,o.dp_eta_mins,o.dp_updated_at,o.dest_lat,o.dest_lng,o.cust_gps_shared,o.cust_loc_label,o.delivery_partner_id,u.name AS customer_name,u.phone AS customer_phone,dp.name AS delivery_partner_name,dp.phone AS delivery_partner_phone,dp.last_lat AS rider_last_lat,dp.last_lng AS rider_last_lng
+        FROM orders o JOIN users u ON u.id=o.user_id
+        LEFT JOIN users dp ON dp.id=o.delivery_partner_id
+        WHERE o.status NOT IN ('DELIVERED','CANCELLED') ORDER BY o.id DESC LIMIT 120`).all().map(o => {
+          let addr = {};
+          try { addr = JSON.parse(o.address_json || '{}'); } catch {}
+          const rLat = validCoord(o.rider_last_lat, o.rider_last_lng) ? Number(o.rider_last_lat) : (validCoord(o.dp_lat, o.dp_lng) ? Number(o.dp_lat) : null);
+          const rLng = validCoord(o.rider_last_lat, o.rider_last_lng) ? Number(o.rider_last_lng) : (validCoord(o.dp_lat, o.dp_lng) ? Number(o.dp_lng) : null);
+          return {
+            ...o,
+            address: addr,
+            dp_lat: rLat,
+            dp_lng: rLng,
+            items: itemStmt.all(o.id),
+          };
+        });
+      const riderRows = db.prepare("SELECT id,name,phone,last_lat,last_lng,last_loc_label,last_loc_at FROM users WHERE role='delivery' AND is_active=1 ORDER BY name").all();
       const riders = riderRows.map(r => {
         const myActive = activeOrders.filter(o => o.delivery_partner_id === r.id);
         const latestOrd = myActive[0];

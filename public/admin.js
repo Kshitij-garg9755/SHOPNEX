@@ -1,5 +1,5 @@
 import { mount3DViewer, MODEL_3D_GROUPS } from '/engine3d.js?v=20261229-pbr';
-import { mountRealMap, mountFleetMap } from '/realmap.js?v=20270102-gpsfix';
+import { mountRealMap, mountFleetMap } from '/realmap.js?v=20270102-fleet2';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -1104,17 +1104,18 @@ function openResetPasswordModal(userId, name, email) {
 async function renderFleetMapTab(content) {
   let fleetTimer = null;
   let fleetCtrl = null;
+  let selectedOrderId = null;
   const loadFleet = async () => api('/api/admin/fleet-map');
-  const initial = await loadFleet();
+  let latestData = await loadFleet();
 
   content.innerHTML = `
     <div class="card" style="margin-bottom:14px">
       <div class="card-body">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-            <span class="pill pill-blue" id="flt-hubs-cnt">🏢 ${initial.hubs.length} Hubs</span>
-            <span class="pill pill-green" id="flt-riders-cnt">🛵 ${initial.riders.length} Delivery Partners</span>
-            <span class="pill pill-amber" id="flt-ords-cnt">📦 ${initial.activeOrders.length} Active Orders</span>
+            <span class="pill pill-blue" id="flt-hubs-cnt">🏢 ${latestData.hubs.length} Hubs</span>
+            <span class="pill pill-green" id="flt-riders-cnt">🛵 ${latestData.riders.length} Delivery Partners</span>
+            <span class="pill pill-amber" id="flt-ords-cnt">📦 ${latestData.activeOrders.length} Active Orders</span>
             <span class="pill pill-dark" style="font-size:10px">● Auto-syncing every 8s</span>
           </div>
           <div style="display:flex;gap:7px;flex-wrap:wrap">
@@ -1123,9 +1124,16 @@ async function renderFleetMapTab(content) {
           </div>
         </div>
         <div id="adm-fleet-map-host"></div>
+        <div id="flt-order-inspector" style="margin-top:10px" hidden></div>
       </div>
     </div>
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px">
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px">
+      <div class="card">
+        <div class="card-body">
+          <strong style="font-size:13px;display:block;margin-bottom:8px">📦 Active Orders (1-Click Map Track)</strong>
+          <div id="flt-orders-list" style="display:grid;gap:8px"></div>
+        </div>
+      </div>
       <div class="card">
         <div class="card-body">
           <strong style="font-size:13px;display:block;margin-bottom:8px">🛵 Delivery Partners Live Location</strong>
@@ -1141,12 +1149,66 @@ async function renderFleetMapTab(content) {
     </div>
   `;
 
-  fleetCtrl = mountFleetMap($('#adm-fleet-map-host', content), initial);
+  const renderInspector = (orderId) => {
+    const box = $('#flt-order-inspector', content);
+    if (!box) return;
+    const o = (latestData.activeOrders || []).find(x => x.id === Number(orderId));
+    if (!o) { box.hidden = true; box.innerHTML = ''; return; }
+    selectedOrderId = o.id;
+    const addr = o.address || {};
+    const steps = ['CONFIRMED', 'PACKED', 'SHIPPED', 'DELIVERED'];
+    const sIdx = steps.indexOf(o.status);
+    box.hidden = false;
+    box.innerHTML = `
+      <div style="padding:12px 14px;border-radius:12px;background:#eff6ff;border:1.5px solid #93c5fd">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <div>
+            <strong style="font-size:14px;color:#1e3a8a">📦 Order #${o.id} · ${esc(o.customer_name || 'Customer')}</strong>
+            <span class="pill pill-blue" style="margin-left:6px">${esc(o.status)}</span>
+            <span class="pill pill-green" style="margin-left:4px">${money(o.total)} (${esc(o.payment_method)})</span>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button type="button" class="btn btn-primary btn-sm" id="flt-open-full-track">🗺️ Full Order Tracker</button>
+            <button type="button" class="btn btn-outline btn-sm" id="flt-close-insp">×</button>
+          </div>
+        </div>
+        <div style="font-size:11.5px;color:#334155;margin-top:6px">
+          <strong>📍 Customer Address:</strong> ${esc([addr.line1, addr.city, addr.state, addr.pincode].filter(Boolean).join(', '))}${o.customer_phone ? ` · 📞 ${esc(o.customer_phone)}` : ''} ${o.cust_gps_shared ? '<span style="color:#15803d;font-weight:800">· Live GPS ✓</span>' : ''}
+        </div>
+        <div style="font-size:11.5px;color:#334155;margin-top:4px">
+          <strong>🛍️ Items:</strong> ${(o.items || []).map(i => `${esc(i.title)} ×${i.quantity}`).join(', ')}
+        </div>
+        <div style="font-size:11.5px;color:#1e40af;margin-top:4px;font-weight:700">
+          🛵 Assigned Rider: ${o.delivery_partner_name ? `${esc(o.delivery_partner_name)}${o.delivery_partner_phone ? ` (${esc(o.delivery_partner_phone)})` : ''}` : 'Unassigned'} · 📍 ${esc(o.dp_location_label || o.hub_name || 'At Hub')}${o.dp_eta_mins !== null && o.dp_eta_mins !== undefined ? ` · ~${o.dp_eta_mins}m ETA` : ''}
+        </div>
+        <div style="display:flex;gap:5px;margin-top:8px;flex-wrap:wrap">
+          ${steps.map((st, idx) => `<span class="pill ${idx <= sIdx ? 'pill-green' : 'pill-dark'}" style="font-size:10px">${idx <= sIdx ? '✓ ' : ''}${st}</span>`).join('')}
+        </div>
+      </div>
+    `;
+    $('#flt-close-insp', box)?.addEventListener('click', () => { selectedOrderId = null; box.hidden = true; });
+    $('#flt-open-full-track', box)?.addEventListener('click', () => openLiveTrackingModal(o.id));
+  };
+
+  fleetCtrl = mountFleetMap($('#adm-fleet-map-host', content), {
+    ...latestData,
+    onSelectOrder: (oid) => renderInspector(oid),
+  });
 
   const paintLists = (data) => {
+    latestData = data;
     $('#flt-hubs-cnt', content).textContent = `🏢 ${data.hubs.length} Hubs`;
     $('#flt-riders-cnt', content).textContent = `🛵 ${data.riders.length} Delivery Partners`;
     $('#flt-ords-cnt', content).textContent = `📦 ${data.activeOrders.length} Active Orders`;
+
+    $('#flt-orders-list', content).innerHTML = data.activeOrders.length ? data.activeOrders.map(o => `
+      <div style="padding:9px 11px;border:${selectedOrderId === o.id ? '2px solid #2563eb' : '1px solid var(--line)'};border-radius:10px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <div>
+          <strong>#${o.id} · ${esc(o.customer_name || 'Customer')}</strong> <span class="pill pill-blue" style="font-size:9.5px">${esc(o.status)}</span>
+          <div style="font-size:11px;color:var(--muted);margin-top:2px">🛵 ${esc(o.delivery_partner_name || 'Unassigned')} · 📍 ${esc(o.dp_location_label || o.hub_name || 'Hub')}</div>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" data-track-ord-map="${o.id}">🎯 Track on Map</button>
+      </div>`).join('') : '<div style="font-size:12px;color:var(--muted)">No active orders right now.</div>';
 
     $('#flt-riders-list', content).innerHTML = data.riders.length ? data.riders.map(r => `
       <div style="padding:9px 11px;border:1px solid var(--line);border-radius:10px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
@@ -1168,11 +1230,17 @@ async function renderFleetMapTab(content) {
         <button type="button" class="btn btn-outline btn-sm" data-focus-lat="${h.lat}" data-focus-lng="${h.lng}">🎯 Focus</button>
       </div>`).join('') : '<div style="font-size:12px;color:var(--muted)">No Hubs created yet. Add Hubs in Orders & Fulfillment.</div>';
 
+    $$('[data-track-ord-map]', content).forEach(b => b.addEventListener('click', () => {
+      const oid = Number(b.dataset.trackOrdMap);
+      fleetCtrl?.focusOrder(oid);
+      renderInspector(oid);
+    }));
     $$('[data-focus-lat]', content).forEach(b => b.addEventListener('click', () => {
       fleetCtrl?.focusPoint(Number(b.dataset.focusLat), Number(b.dataset.focusLng), 15);
     }));
+    if (selectedOrderId) renderInspector(selectedOrderId);
   };
-  paintLists(initial);
+  paintLists(latestData);
 
   $('#flt-fit-all', content)?.addEventListener('click', () => fleetCtrl?.fitBounds());
   $('#flt-refresh-now', content)?.addEventListener('click', async () => {

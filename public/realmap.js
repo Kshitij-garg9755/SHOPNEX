@@ -329,6 +329,22 @@ export function mountRealMap(container, initialOpts = {}) {
       zoom = Math.max(zoom, targetZoom);
       render();
     },
+    focusOrder(orderId) {
+      const ord = state.activeOrders.find(o => o.id === Number(orderId));
+      if (!ord) return;
+      state.selectedOrderId = ord.id;
+      const pts = [];
+      if (validPt(ord.dest_lat, ord.dest_lng)) pts.push([Number(ord.dest_lat), Number(ord.dest_lng)]);
+      if (validPt(ord.dp_lat, ord.dp_lng)) pts.push([Number(ord.dp_lat), Number(ord.dp_lng)]);
+      if (validPt(ord.hub_lat, ord.hub_lng)) pts.push([Number(ord.hub_lat), Number(ord.hub_lng)]);
+      if (!pts.length) return;
+      const minLat = Math.min(...pts.map(p => p[0])), maxLat = Math.max(...pts.map(p => p[0]));
+      const minLng = Math.min(...pts.map(p => p[1])), maxLng = Math.max(...pts.map(p => p[1]));
+      centerLat = (minLat + maxLat) / 2;
+      centerLng = (minLng + maxLng) / 2;
+      zoom = pts.length === 1 ? 15 : 13;
+      render();
+    },
     fitBounds,
     destroy() {
       ro?.disconnect();
@@ -343,6 +359,8 @@ export function mountFleetMap(container, initialOpts = {}) {
     hubs: Array.isArray(initialOpts.hubs) ? initialOpts.hubs : [],
     riders: Array.isArray(initialOpts.riders) ? initialOpts.riders : [],
     activeOrders: Array.isArray(initialOpts.activeOrders) ? initialOpts.activeOrders : [],
+    selectedOrderId: initialOpts.selectedOrderId || null,
+    onSelectOrder: initialOpts.onSelectOrder || null,
   };
 
   container.innerHTML = `
@@ -500,21 +518,30 @@ export function mountFleetMap(container, initialOpts = {}) {
     }).join('');
     const custHtml = state.activeOrders.filter(o => validPt(o.dest_lat, o.dest_lng)).map(o => {
       const pt = toScreen(Number(o.dest_lat), Number(o.dest_lng));
-      return `<div class="rmap-pin rmap-pin-cust" style="transform:translate(${pt.x.toFixed(1)}px,${pt.y.toFixed(1)}px)">
-        <span class="rmap-pin-badge" style="width:26px;height:26px;font-size:13px">🏠</span>
-        <span class="rmap-pin-tag">#${o.id}</span>
+      const sel = state.selectedOrderId === o.id;
+      return `<div class="rmap-pin rmap-pin-cust ${o.cust_gps_shared ? 'live-shared' : ''}" data-fleet-ord="${o.id}" style="pointer-events:auto;cursor:pointer;transform:translate(${pt.x.toFixed(1)}px,${pt.y.toFixed(1)}px);${sel ? 'z-index:9' : ''}">
+        <span class="rmap-pin-badge" style="width:${sel ? 34 : 28}px;height:${sel ? 34 : 28}px;font-size:${sel ? 16 : 13}px">🏠</span>
+        <span class="rmap-pin-tag">#${o.id} · ${escTxt((o.customer_name || 'Customer').split(' ')[0])}</span>
       </div>`;
     }).join('');
     const riderHtml = state.riders.filter(r => validPt(r.lat, r.lng)).map(r => {
       const pt = toScreen(Number(r.lat), Number(r.lng));
-      return `<div class="rmap-pin rmap-pin-rider" style="transform:translate(${pt.x.toFixed(1)}px,${pt.y.toFixed(1)}px)">
+      const firstOrdId = r.activeOrderIds?.[0] || '';
+      return `<div class="rmap-pin rmap-pin-rider" ${firstOrdId ? `data-fleet-ord="${firstOrdId}"` : ''} style="pointer-events:auto;cursor:pointer;transform:translate(${pt.x.toFixed(1)}px,${pt.y.toFixed(1)}px)">
         <span class="rmap-pulse"></span>
         <span class="rmap-pin-badge">🛵</span>
-        <span class="rmap-pin-tag">${escTxt(r.name)}${r.activeOrderIds?.length ? ` (#${r.activeOrderIds[0]})` : ''}</span>
+        <span class="rmap-pin-tag">${escTxt(r.name)}${firstOrdId ? ` (#${firstOrdId})` : ''}</span>
       </div>`;
     }).join('');
 
     markersEl.innerHTML = `${hubHtml}${custHtml}${riderHtml}`;
+    markersEl.querySelectorAll('[data-fleet-ord]').forEach(el => el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const oid = Number(el.dataset.fleetOrd);
+      state.selectedOrderId = oid;
+      if (typeof state.onSelectOrder === 'function') state.onSelectOrder(oid);
+      render();
+    }));
   }
 
   root.addEventListener('pointerdown', (e) => {
@@ -582,6 +609,22 @@ export function mountFleetMap(container, initialOpts = {}) {
       centerLat = clampLat(Number(lat));
       centerLng = Number(lng);
       zoom = Math.max(zoom, targetZoom);
+      render();
+    },
+    focusOrder(orderId) {
+      const ord = state.activeOrders.find(o => o.id === Number(orderId));
+      if (!ord) return;
+      state.selectedOrderId = ord.id;
+      const pts = [];
+      if (validPt(ord.dest_lat, ord.dest_lng)) pts.push([Number(ord.dest_lat), Number(ord.dest_lng)]);
+      if (validPt(ord.dp_lat, ord.dp_lng)) pts.push([Number(ord.dp_lat), Number(ord.dp_lng)]);
+      if (validPt(ord.hub_lat, ord.hub_lng)) pts.push([Number(ord.hub_lat), Number(ord.hub_lng)]);
+      if (!pts.length) return;
+      const minLat = Math.min(...pts.map(p => p[0])), maxLat = Math.max(...pts.map(p => p[0]));
+      const minLng = Math.min(...pts.map(p => p[1])), maxLng = Math.max(...pts.map(p => p[1]));
+      centerLat = (minLat + maxLat) / 2;
+      centerLng = (minLng + maxLng) / 2;
+      zoom = pts.length === 1 ? 15 : 13;
       render();
     },
     fitBounds,
